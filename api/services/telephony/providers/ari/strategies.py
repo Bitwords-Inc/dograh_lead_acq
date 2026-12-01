@@ -76,121 +76,126 @@ class ARIBridgeSwapStrategy(TransferStrategy):
 
             # 2. Get workflow run to find current bridge and external media channel
             redis = aioredis.from_url(REDIS_URL, decode_responses=True)
-            workflow_run_id = await redis.get(f"ari:channel:{channel_id}")
-            if not workflow_run_id:
-                logger.error(
-                    f"[ARI Transfer] No workflow run found for caller {channel_id}"
+            try:
+                workflow_run_id = await redis.get(f"ari:channel:{channel_id}")
+                if not workflow_run_id:
+                    logger.error(
+                        f"[ARI Transfer] No workflow run found for caller {channel_id}"
+                    )
+                    return False
+
+                workflow_run = await db_client.get_workflow_run_by_id(
+                    int(workflow_run_id)
                 )
-                return False
+                if not workflow_run or not workflow_run.gathered_context:
+                    logger.error(
+                        f"[ARI Transfer] No workflow context found for run {workflow_run_id}"
+                    )
+                    return False
 
-            workflow_run = await db_client.get_workflow_run_by_id(int(workflow_run_id))
-            if not workflow_run or not workflow_run.gathered_context:
-                logger.error(
-                    f"[ARI Transfer] No workflow context found for run {workflow_run_id}"
+                ctx = workflow_run.gathered_context
+                bridge_id = ctx.get("bridge_id")
+                ext_channel_id = ctx.get("ext_channel_id")
+
+                if not bridge_id or not ext_channel_id:
+                    logger.error(
+                        f"[ARI Transfer] Missing bridge/external channel info: {ctx}"
+                    )
+                    return False
+
+                destination_channel_id = transfer_context.call_sid
+                if not destination_channel_id:
+                    logger.error(
+                        "[ARI Transfer] No destination channel in transfer context"
+                    )
+                    return False
+
+                logger.info(
+                    f"[ARI Transfer] Bridge swap: bridge={bridge_id}, caller={channel_id}, "
+                    f"destination={destination_channel_id}, ext_media={ext_channel_id}"
                 )
-                return False
 
-            ctx = workflow_run.gathered_context
-            bridge_id = ctx.get("bridge_id")
-            ext_channel_id = ctx.get("ext_channel_id")
-
-            if not bridge_id or not ext_channel_id:
-                logger.error(
-                    f"[ARI Transfer] Missing bridge/external channel info: {ctx}"
+                # 3. Set transfer state to prevent StasisEnd auto-teardown and
+                # persist the transferred pair for post-handoff participant cleanup.
+                await db_client.update_workflow_run(
+                    run_id=int(workflow_run_id),
+                    gathered_context={
+                        "transfer_state": "in-progress",
+                        "transfer_bridge_id": bridge_id,
+                        "transfer_caller_channel_id": channel_id,
+                        "transfer_destination_channel_id": destination_channel_id,
+                    },
                 )
-                return False
-
-            destination_channel_id = transfer_context.call_sid
-            if not destination_channel_id:
-                logger.error(
-                    f"[ARI Transfer] No destination channel in transfer context"
+                logger.debug(
+                    f"[ARI Transfer] Set transfer_state=in-progress for workflow {workflow_run_id}"
                 )
-                return False
 
-            logger.info(
-                f"[ARI Transfer] Bridge swap: bridge={bridge_id}, caller={channel_id}, "
-                f"destination={destination_channel_id}, ext_media={ext_channel_id}"
-            )
+                # 4. Execute bridge swap operations via ARI REST API
+                async with aiohttp.ClientSession() as session:
+                    # Add destination channel to existing bridge
+                    add_url = f"{ari_endpoint}/ari/bridges/{bridge_id}/addChannel"
+                    async with session.post(
+                        add_url, auth=auth, params={"channel": destination_channel_id}
+                    ) as response:
+                        if response.status in (200, 204):
+                            logger.info(
+                                f"[ARI Transfer] Added destination {destination_channel_id} to bridge {bridge_id}"
+                            )
+                            # Let ari_manager route StasisEnd for the destination leg
+                            # back to this workflow after transfer context cleanup.
+                            await redis.setex(
+                                f"ari:channel:{destination_channel_id}",
+                                3600,
+                                workflow_run_id,
+                            )
+                        else:
+                            error_text = await response.text()
+                            logger.error(
+                                f"[ARI Transfer] Failed to add destination to bridge: {response.status} {error_text}"
+                            )
+                            return False
 
-            # 3. Set transfer state to prevent StasisEnd auto-teardown and
-            # persist the transferred pair for post-handoff participant cleanup.
-            await db_client.update_workflow_run(
-                run_id=int(workflow_run_id),
-                gathered_context={
-                    "transfer_state": "in-progress",
-                    "transfer_bridge_id": bridge_id,
-                    "transfer_caller_channel_id": channel_id,
-                    "transfer_destination_channel_id": destination_channel_id,
-                },
-            )
-            logger.debug(
-                f"[ARI Transfer] Set transfer_state=in-progress for workflow {workflow_run_id}"
-            )
+                    # Remove external media channel from bridge
+                    remove_url = f"{ari_endpoint}/ari/bridges/{bridge_id}/removeChannel"
+                    async with session.post(
+                        remove_url, auth=auth, params={"channel": ext_channel_id}
+                    ) as response:
+                        if response.status in (200, 204):
+                            logger.info(
+                                f"[ARI Transfer] Removed external media {ext_channel_id} from bridge {bridge_id}"
+                            )
+                        else:
+                            error_text = await response.text()
+                            logger.error(
+                                f"[ARI Transfer] Failed to remove external media from bridge: {response.status} {error_text}"
+                            )
 
-            # 4. Execute bridge swap operations via ARI REST API
-            async with aiohttp.ClientSession() as session:
-                # Add destination channel to existing bridge
-                add_url = f"{ari_endpoint}/ari/bridges/{bridge_id}/addChannel"
-                async with session.post(
-                    add_url, auth=auth, params={"channel": destination_channel_id}
-                ) as response:
-                    if response.status in (200, 204):
-                        logger.info(
-                            f"[ARI Transfer] Added destination {destination_channel_id} to bridge {bridge_id}"
-                        )
-                        # Let ari_manager route StasisEnd for the destination leg
-                        # back to this workflow after transfer context cleanup.
-                        await redis.setex(
-                            f"ari:channel:{destination_channel_id}",
-                            3600,
-                            workflow_run_id,
-                        )
-                    else:
-                        error_text = await response.text()
-                        logger.error(
-                            f"[ARI Transfer] Failed to add destination to bridge: {response.status} {error_text}"
-                        )
-                        return False
+                    # Hang up the external media channel
+                    hangup_url = f"{ari_endpoint}/ari/channels/{ext_channel_id}"
+                    async with session.delete(hangup_url, auth=auth) as response:
+                        if response.status in (200, 204):
+                            logger.info(
+                                f"[ARI Transfer] Hung up external media channel {ext_channel_id}"
+                            )
+                        elif response.status == 404:
+                            logger.debug(
+                                f"[ARI Transfer] External media channel {ext_channel_id} already gone"
+                            )
+                        else:
+                            error_text = await response.text()
+                            logger.warning(
+                                f"[ARI Transfer] Failed to hang up external media: {response.status} {error_text}"
+                            )
 
-                # Remove external media channel from bridge
-                remove_url = f"{ari_endpoint}/ari/bridges/{bridge_id}/removeChannel"
-                async with session.post(
-                    remove_url, auth=auth, params={"channel": ext_channel_id}
-                ) as response:
-                    if response.status in (200, 204):
-                        logger.info(
-                            f"[ARI Transfer] Removed external media {ext_channel_id} from bridge {bridge_id}"
-                        )
-                    else:
-                        error_text = await response.text()
-                        logger.error(
-                            f"[ARI Transfer] Failed to remove external media from bridge: {response.status} {error_text}"
-                        )
+                logger.info(
+                    f"[ARI Transfer] Bridge swap completed successfully for transfer {transfer_context.transfer_id}, "
+                    f"caller {channel_id} connected to destination {destination_channel_id} via bridge {bridge_id}"
+                )
 
-                # Hang up the external media channel
-                hangup_url = f"{ari_endpoint}/ari/channels/{ext_channel_id}"
-                async with session.delete(hangup_url, auth=auth) as response:
-                    if response.status in (200, 204):
-                        logger.info(
-                            f"[ARI Transfer] Hung up external media channel {ext_channel_id}"
-                        )
-                    elif response.status == 404:
-                        logger.debug(
-                            f"[ARI Transfer] External media channel {ext_channel_id} already gone"
-                        )
-                    else:
-                        error_text = await response.text()
-                        logger.warning(
-                            f"[ARI Transfer] Failed to hang up external media: {response.status} {error_text}"
-                        )
-
-            logger.info(
-                f"[ARI Transfer] Bridge swap completed successfully for transfer {transfer_context.transfer_id}, "
-                f"caller {channel_id} connected to destination {destination_channel_id} via bridge {bridge_id}"
-            )
-
-            # 5. Clean up transfer context after successful completion
-            await redis.delete(f"ari:transfer_channel:{destination_channel_id}")
+                # 5. Clean up transfer context after successful completion
+                await redis.delete(f"ari:transfer_channel:{destination_channel_id}")
+            finally:
+                await redis.aclose()
 
             call_transfer_manager = await get_call_transfer_manager()
             await call_transfer_manager.remove_transfer_context(

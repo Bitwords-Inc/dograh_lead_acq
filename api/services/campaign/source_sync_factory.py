@@ -1,5 +1,8 @@
 from api.services.campaign.source_sync import CampaignSourceSyncService
 from api.services.campaign.sources.csv import CSVSyncService
+from api.services.lead_pipeline.campaign_source import (  # Lead Pipeline module
+    LeadBatchSyncService,
+)
 
 
 def get_sync_service(source_type: str) -> CampaignSourceSyncService:
@@ -7,6 +10,7 @@ def get_sync_service(source_type: str) -> CampaignSourceSyncService:
 
     services = {
         "csv": CSVSyncService,
+        "lead-batch": LeadBatchSyncService,
     }
 
     service_class = services.get(source_type)

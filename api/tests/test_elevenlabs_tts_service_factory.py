@@ -76,5 +76,67 @@ def test_elevenlabs_model_selector_exposes_dialogue_models_without_speed_control
         "eleven_v4_turbo",
     }
 
-    assert dialogue_models | {"eleven_turbo_v2_5"} <= set(schema["model"]["examples"])
+    assert dialogue_models <= set(schema["model"]["examples"])
+    assert "eleven_turbo_v2_5" not in schema["model"]["examples"]
+    assert schema["model"]["allow_custom_input"] is True
+    # Deprecated model still validates when typed as custom input.
+    assert (
+        ElevenlabsTTSConfiguration(api_key="test-key", model="eleven_turbo_v2_5").model
+        == "eleven_turbo_v2_5"
+    )
     assert ElevenlabsTTSConfiguration(api_key="test-key").model == "eleven_flash_v2_5"
+
+
+@pytest.mark.parametrize(
+    ("model", "expected_transport"),
+    [
+        ("eleven_v4_turbo", "dialogue"),
+        ("eleven_v4", "dialogue"),
+        ("eleven_v3_conversational", "dialogue"),
+        ("eleven_v3", "dialogue"),
+        ("ELEVEN_V4_TURBO", "dialogue"),
+        ("eleven_v5", "dialogue"),
+        ("eleven_flash_v2_5", "stream"),
+        ("eleven_turbo_v2_5", "stream"),
+        ("eleven_multilingual_v2", "stream"),
+        ("eleven_future_unknown", "stream"),
+    ],
+)
+def test_elevenlabs_tts_transport_routes_by_model_and_version(
+    model, expected_transport
+):
+    from api.services.configuration.registry import elevenlabs_tts_transport
+
+    assert elevenlabs_tts_transport(model) == expected_transport
+
+
+@pytest.mark.parametrize(
+    ("model", "expected_cls"),
+    [
+        ("eleven_v4_turbo", ElevenLabsDialogueTTSService),
+        ("ELEVEN_V4_TURBO", ElevenLabsDialogueTTSService),
+        ("eleven_v5", ElevenLabsDialogueTTSService),
+        ("eleven_flash_v2_5", ElevenLabsTTSService),
+        ("eleven_future_unknown", ElevenLabsTTSService),
+    ],
+)
+def test_create_tts_service_picks_elevenlabs_class_and_settings(model, expected_cls):
+    config = ElevenlabsTTSConfiguration(
+        api_key="test-key",
+        model=model,
+        voice="test-voice",
+        speed=1.1,
+    )
+    service = create_tts_service(
+        SimpleNamespace(tts=config),
+        AudioConfig(transport_in_sample_rate=16000, transport_out_sample_rate=16000),
+    )
+    assert type(service) is expected_cls
+    if expected_cls is ElevenLabsDialogueTTSService:
+        assert service._voice_settings == {"stability": 0.8}
+    else:
+        assert service._voice_settings == {
+            "stability": 0.8,
+            "speed": 1.1,
+            "similarity_boost": 0.75,
+        }

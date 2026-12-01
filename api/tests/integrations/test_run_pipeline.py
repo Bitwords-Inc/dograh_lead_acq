@@ -220,3 +220,97 @@ async def test_call_stays_registered_for_drain_until_artifacts_uploaded(
     assert observed["count_during_upload"] == 1
     assert observed["run_task_done_during_upload"] is False
     assert active_calls.active_call_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_run_pipeline_ignores_null_limits_and_null_dictionary(
+    db_session, async_session, monkeypatch
+):
+    """A3 + A0: explicit JSON nulls in stored workflow_configurations must not
+    crash the call monitor or STT setup, and the call runs with 900s / 180s
+    and no Pipecat idle watchdog."""
+    from pipecat.frames.frames import HeartbeatFrame
+
+    from api.db.models import WorkflowDefinitionModel
+    from api.services.pipecat.call_monitor_processor import CallMonitorProcessor
+    from api.tests.integrations._run_pipeline_helpers import PassthroughProcessor
+
+    workflow_run, user, workflow = await create_workflow_run_rows(
+        db_session,
+        async_session,
+        workflow_definition=WORKFLOW_DEFINITION,
+        name_prefix="Null Config",
+        provider_id_suffix="null-configs",
+    )
+    defn = await async_session.get(
+        WorkflowDefinitionModel, workflow.released_definition_id
+    )
+    defn.workflow_configurations = {
+        "max_call_duration": None,
+        "max_user_idle_timeout": None,
+        "dictionary": None,
+    }
+    await async_session.commit()
+
+    captured_stt_keyterms: list = []
+    captured_monitors: list = []
+    orig_bind_user = CallMonitorProcessor.bind_user
+
+    def capture_stt(_user_config, *_args, keyterms=None, **_kwargs):
+        captured_stt_keyterms.append(keyterms)
+        return PassthroughProcessor()
+
+    def capture_monitor(self, aggregator, *, idle_timeout):
+        captured_monitors.append(self)
+        return orig_bind_user(self, aggregator, idle_timeout=idle_timeout)
+
+    transport = MockTransport(
+        TransportParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            audio_out_end_silence_secs=0,
+        )
+    )
+    captured_task: list = []
+    audio_config = create_audio_config(WorkflowRunMode.SMALLWEBRTC.value)
+    with patch_run_pipeline_externals(captured_task):
+        monkeypatch.setattr(
+            "api.services.pipecat.run_pipeline.create_stt_service",
+            capture_stt,
+        )
+        monkeypatch.setattr(CallMonitorProcessor, "bind_user", capture_monitor)
+        run_task = asyncio.create_task(
+            _run_pipeline(
+                transport=transport,
+                workflow_id=workflow.id,
+                workflow_run_id=workflow_run.id,
+                user_id=user.id,
+                audio_config=audio_config,
+                user_provider_id=user.provider_id,
+            )
+        )
+        for _ in range(60):
+            if captured_task or run_task.done():
+                break
+            await asyncio.sleep(0.05)
+        if run_task.done() and not captured_task:
+            run_task.result()
+        assert captured_task
+        pipeline_task = captured_task[0]
+        try:
+            await wait_for_pipeline_worker_started(
+                pipeline_task, timeout=3.0, run_task=run_task
+            )
+            assert len({id(m) for m in captured_monitors}) == 1
+            monitor = captured_monitors[-1]
+            assert monitor.max_call_duration_seconds == 900
+            assert monitor.user_idle_timeout == 180.0
+            assert pipeline_task._idle_timeout_secs is None
+            assert captured_stt_keyterms == [None]
+
+            # Driving a heartbeat must not raise TypeError.
+            await pipeline_task.queue_frame(HeartbeatFrame(timestamp=0))
+            await asyncio.sleep(0.05)
+        finally:
+            await pipeline_task.cancel()
+            await asyncio.wait_for(run_task, timeout=5.0)

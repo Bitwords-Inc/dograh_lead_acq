@@ -19,28 +19,68 @@ TEMPERATURE_DESCRIPTION = (
 # settings, so temperature is not offered for that family. o-series models
 # do not support it at all.
 # https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.4
+# Matched by family, not by a list of releases, so a model OpenAI ships after
+# this file was written (gpt-5.5, gpt-6, o5-mini...) is handled the same way
+# instead of being sent a temperature it rejects.
+OPENAI_REASONING_MODEL_PATTERN = (
+    r"^(?!.*-chat)(?:.+/)?(?:gpt-(?:[5-9]|[1-9]\d)(?:[.-]|$)|o\d+(?:-|$))"
+)
 OPENAI_REASONING_RULE = {
-    "pattern": r"(^|/)(gpt-5|o[134](?:-|$))",
+    "pattern": OPENAI_REASONING_MODEL_PATTERN,
     "supported": False,
 }
-# Azure uses deployment names. Recognizable GPT-5/o-series names can be
+
+
+def normalize_model_name(model: str) -> str:
+    """Lowercase and strip any 'provider/' prefix and ':tag' suffix."""
+    base = (model or "").strip().lower()
+    if "/" in base:
+        base = base.rsplit("/", 1)[-1]
+    if ":" in base:
+        base = base.split(":", 1)[0]
+    return base
+
+
+def is_openai_reasoning_model(model: str) -> bool:
+    """GPT-5 and later (excluding -chat), and the o-series: reasoning models without sampling."""
+    base = normalize_model_name(model)
+    if not base or "-chat" in base:
+        return False
+    return bool(re.search(OPENAI_REASONING_MODEL_PATTERN, base))
+
+
+def is_openai_live_model(model: str) -> bool:
+    """Return True if *model* belongs to the OpenAI Live family (gpt-live-*)."""
+    return normalize_model_name(model).startswith("gpt-live")
+
+
+# Azure uses deployment names. Recognizable GPT-5+/o-series names can be
 # handled automatically; for opaque names users can leave temperature blank.
 # https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning
 # Numbered mini/nano/pro variants also omit sampling. Do not blanket-match
-# full GPT-5.1/5.2/5.4, which can support temperature with reasoning disabled.
+# full GPT-5.1/5.2/5.4, which can support temperature with reasoning disabled;
+# GPT-6 and later are treated as reasoning-only like on direct OpenAI.
 # https://openrouter.ai/api/v1/models/openai/gpt-5.4-mini/endpoints
-UNSUPPORTED_GPT5_PATTERN = (
-    r"gpt-5(?:(?:\.\d+)?-(?:mini|nano|pro))?(?:-\d{4}-\d{2}-\d{2})?$"
-)
+UNSUPPORTED_GPT5_PATTERN = r"gpt-(?:5(?:(?:\.\d+)?-(?:mini|nano|pro))?(?:-\d{4}-\d{2}-\d{2})?$|[6-9](?:[.-]|$)|[1-9]\d(?:[.-]|$))"
 AZURE_REASONING_RULE = {
-    "pattern": rf"^({UNSUPPORTED_GPT5_PATTERN}|o[134](?:-|$))",
+    "pattern": rf"^(?!.*-chat)(?:{UNSUPPORTED_GPT5_PATTERN}|o\d+(?:-|$))",
     "supported": False,
 }
+
+
+def is_azure_openrouter_reasoning_model(model: str) -> bool:
+    """OpenAI reasoning models on Azure/OpenRouter that reject sampling params."""
+    base = normalize_model_name(model)
+    if not base or "-chat" in base:
+        return False
+    return bool(re.match(AZURE_REASONING_RULE["pattern"], base))
+
+
 # Claude's documented range is 0..1; post-4.6 models no longer support sampling.
 # https://platform.claude.com/docs/en/api/typescript/messages/create
 CLAUDE_RULES = [
     {
-        "pattern": r"claude-(?:(?:opus|sonnet|haiku)-(?:4[.-](?:[7-9]|[1-9][0-9])(?:[.:-]|$)|[5-9](?:[.-]|$))|mythos)",
+        "pattern": r"claude-(?:(?:opus|sonnet|haiku)-(?:4[.-](?:[7-9]|[1-9][0-9])(?:[.:-]|$)|(?:[5-9]|[1-9]\d)(?:[.:-]|$))|mythos)",
         "supported": False,
     },
     {
@@ -51,16 +91,16 @@ CLAUDE_RULES = [
 ]
 # https://ai.google.dev/gemini-api/docs/whats-new-gemini-3.5
 GEMINI_RULE = {
-    "pattern": r"gemini-3[.-]",
+    "pattern": r"gemini-(?:[3-9]|[1-9]\d)[.-]",
     "description": (
         TEMPERATURE_DESCRIPTION
-        + " Google recommends leaving sampling parameters unset for Gemini 3.x."
+        + " Google recommends leaving sampling parameters unset for Gemini 3.x and later."
     ),
 }
 # https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference
 GEMINI_RULES = [
     {
-        "pattern": r"gemini-3[.-](?:[6-9]|[1-9][0-9])(?:-|$)",
+        "pattern": r"gemini-(?:3[.-](?:[6-9]|[1-9][0-9])|(?:[4-9]|[1-9]\d)(?:[.-]|$))",
         "supported": False,
     },
     GEMINI_RULE,
@@ -90,6 +130,7 @@ TEMPERATURE_POLICIES = {
         "maximum": 2.0,
         "docs_url": "https://docs.withhopper.com/llm",
         "description": TEMPERATURE_DESCRIPTION + " Limits depend on the hosted model.",
+        "model_constraints": [OPENAI_REASONING_RULE, *CLAUDE_RULES, *GEMINI_RULES],
     },
     "google": {
         "maximum": 2.0,
@@ -110,8 +151,10 @@ TEMPERATURE_POLICIES = {
         "docs_url": "https://openrouter.ai/docs/api/reference/parameters",
         # OpenRouter forwards explicit sampling settings to the selected model.
         "model_constraints": [
-            AZURE_REASONING_RULE
-            | {"pattern": rf"^openai/({UNSUPPORTED_GPT5_PATTERN}|o[134](?:-|$))"},
+            {
+                "pattern": rf"^(?!.*-chat)(?:openai/)?(?:{UNSUPPORTED_GPT5_PATTERN}|o\d+(?:-|$))",
+                "supported": False,
+            },
             *CLAUDE_RULES,
             *GEMINI_RULES,
         ],
@@ -123,6 +166,7 @@ TEMPERATURE_POLICIES = {
     },
     "dograh": {
         "description": TEMPERATURE_DESCRIPTION + " Limits depend on the hosted model.",
+        "model_constraints": [OPENAI_REASONING_RULE, *CLAUDE_RULES, *GEMINI_RULES],
     },
     "aws_bedrock": {
         "maximum": 1.0,
@@ -183,8 +227,9 @@ def resolve_temperature(
     hostname = urlsplit(base_url).hostname if custom_endpoint and base_url else None
     if custom_endpoint and hostname and hostname != custom_endpoint["default_hostname"]:
         policy = {**policy, "maximum": None}
+    normalized_model = normalize_model_name(model)
     for rule in policy.get("model_constraints", []):
-        if re.search(rule["pattern"], model):
+        if re.search(rule["pattern"], normalized_model):
             policy = {**policy, **rule}
             break
     if policy.get("supported") is False or value is None:

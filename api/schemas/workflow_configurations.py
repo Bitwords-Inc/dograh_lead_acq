@@ -16,12 +16,12 @@ from api.constants import (
 )
 from api.schemas.model_connections import ModelConfigurationOverride
 
-DEFAULT_MAX_CALL_DURATION_SECONDS = 300
+DEFAULT_MAX_CALL_DURATION_SECONDS = 900
 # Hard ceiling on configurable call duration. Must stay <= the concurrency
 # rate limiter's stale_call_timeout (20 min): a call running past that has
 # its slot purged as stale and the org concurrency limit under-counts.
-MAX_CALL_DURATION_SECONDS = 1200
-DEFAULT_MAX_USER_IDLE_TIMEOUT_SECONDS = 10.0
+MAX_CALL_DURATION_SECONDS = 900
+DEFAULT_MAX_USER_IDLE_TIMEOUT_SECONDS = 180.0
 DEFAULT_SMART_TURN_STOP_SECS = 2.0
 DEFAULT_TURN_START_STRATEGY = "min_words"
 DEFAULT_TURN_START_MIN_WORDS = 2
@@ -169,6 +169,21 @@ class WorkflowConfigurationDefaults(BaseModel):
         le=MAX_CALL_DURATION_SECONDS,
     )
     max_user_idle_timeout: float = DEFAULT_MAX_USER_IDLE_TIMEOUT_SECONDS
+
+    @field_validator("max_call_duration", mode="before")
+    @classmethod
+    def _clamp_max_call_duration(cls, value):
+        # Stored workflows from before the fixed 15-minute platform limit may
+        # hold values up to the old 1200s ceiling; clamp them on load rather
+        # than failing validation.
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and value > MAX_CALL_DURATION_SECONDS
+        ):
+            return MAX_CALL_DURATION_SECONDS
+        return value
+
     smart_turn_stop_secs: float = DEFAULT_SMART_TURN_STOP_SECS
     turn_start_strategy: Literal["default", "min_words"] = DEFAULT_TURN_START_STRATEGY
     turn_start_min_words: int = Field(default=DEFAULT_TURN_START_MIN_WORDS, ge=1)

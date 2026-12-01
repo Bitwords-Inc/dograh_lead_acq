@@ -40,12 +40,6 @@ export const ConfigurationsDialog = ({
     const [ambientNoiseConfig, setAmbientNoiseConfig] = useState<AmbientNoiseConfiguration>(
         resolvedWorkflowConfigurations.ambient_noise_configuration
     );
-    const [maxCallDuration, setMaxCallDuration] = useState<number>(
-        resolvedWorkflowConfigurations.max_call_duration
-    );
-    const [maxUserIdleTimeout, setMaxUserIdleTimeout] = useState<number>(
-        resolvedWorkflowConfigurations.max_user_idle_timeout
-    );
     const [smartTurnStopSecs, setSmartTurnStopSecs] = useState<number>(
         resolvedWorkflowConfigurations.smart_turn_stop_secs
     );
@@ -80,11 +74,9 @@ export const ConfigurationsDialog = ({
     const handleSave = async () => {
         setIsSaving(true);
         try {
-            await onSave({
+            const payload: WorkflowConfigurations = {
                 ...resolvedWorkflowConfigurations,
                 ambient_noise_configuration: ambientNoiseConfig,
-                max_call_duration: maxCallDuration,
-                max_user_idle_timeout: maxUserIdleTimeout,
                 smart_turn_stop_secs: smartTurnStopSecs,
                 turn_start_strategy: turnStartStrategy,
                 turn_start_min_words: turnStartMinWords,
@@ -93,7 +85,10 @@ export const ConfigurationsDialog = ({
                 context_compaction_enabled: contextCompactionEnabled,
                 tts_cache_enabled: ttsCacheEnabled,
                 external_pbx_field_mappings: externalPbxFieldMappings,
-            }, name);
+            };
+            delete payload.max_call_duration;
+            delete payload.max_user_idle_timeout;
+            await onSave(payload, name);
             onOpenChange(false);
         } catch (error) {
             console.error("Failed to save configurations:", error);
@@ -108,8 +103,6 @@ export const ConfigurationsDialog = ({
             const nextWorkflowConfigurations = resolveWorkflowConfigurations(workflowConfigurations);
             setName(workflowName);
             setAmbientNoiseConfig(nextWorkflowConfigurations.ambient_noise_configuration);
-            setMaxCallDuration(nextWorkflowConfigurations.max_call_duration);
-            setMaxUserIdleTimeout(nextWorkflowConfigurations.max_user_idle_timeout);
             setSmartTurnStopSecs(nextWorkflowConfigurations.smart_turn_stop_secs);
             setTurnStartStrategy(nextWorkflowConfigurations.turn_start_strategy);
             setTurnStartMinWords(nextWorkflowConfigurations.turn_start_min_words);
@@ -364,50 +357,8 @@ export const ConfigurationsDialog = ({
                         <div>
                             <h3 className="text-sm font-semibold mb-1">Call Management</h3>
                             <p className="text-xs text-muted-foreground">
-                                Configure call duration limits and idle timeout settings.
+                                Calls end after 15 minutes, or after 3 minutes without the caller speaking.
                             </p>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="max_call_duration" className="text-xs">
-                                    Max Call Duration (seconds)
-                                </Label>
-                                <Input
-                                    id="max_call_duration"
-                                    type="number"
-                                    step="1"
-                                    min="1"
-                                    value={maxCallDuration}
-                                    onChange={(e) => {
-                                        const value = parseInt(e.target.value);
-                                        if (!isNaN(value) && value > 0) {
-                                            setMaxCallDuration(value);
-                                        }
-                                    }}
-                                />
-                                <p className="text-xs text-muted-foreground">Default: 600 (10 minutes)</p>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="max_user_idle_timeout" className="text-xs">
-                                    Max User Idle Timeout (seconds)
-                                </Label>
-                                <Input
-                                    id="max_user_idle_timeout"
-                                    type="number"
-                                    step="1"
-                                    min="1"
-                                    value={maxUserIdleTimeout}
-                                    onChange={(e) => {
-                                        const value = parseInt(e.target.value);
-                                        if (!isNaN(value) && value > 0) {
-                                            setMaxUserIdleTimeout(value);
-                                        }
-                                    }}
-                                />
-                                <p className="text-xs text-muted-foreground">Default: 10 seconds</p>
-                            </div>
                         </div>
                     </div>
 

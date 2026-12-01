@@ -297,7 +297,9 @@ async def test_pre_call_uses_the_pin_after_catalog_edits_and_archive(
     catalog, run_state
 ):
     row = connection("openai", keys=["key-a", "key-b"])
-    original = catalog(row, default=True, configuration=pipeline(row))
+    cfg = pipeline(row)
+    cfg["llm"]["settings"]["model"] = "gpt-4.1"
+    original = catalog(row, default=True, configuration=cfg)
     pinned = await service.resolve_run_model_configuration(
         organization_id=1, workflow_run=run_state
     )

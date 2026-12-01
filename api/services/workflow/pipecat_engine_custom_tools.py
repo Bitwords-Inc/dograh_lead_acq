@@ -19,7 +19,7 @@ from pipecat.utils.enums import EndTaskReason
 
 from api.db import db_client
 from api.enums import ToolCategory, WorkflowRunMode
-from api.services.pipecat.audio_playback import play_audio_loop
+from api.services.pipecat.audio_playback import play_hold_audio_loop
 from api.services.pipecat.speech_playback import PlaybackOutcome, SpeechPlayback
 from api.services.telephony.call_transfer_manager import get_call_transfer_manager
 from api.services.telephony.external_pbx import resolve_external_pbx_field_mappings
@@ -808,7 +808,7 @@ class CustomToolManager:
                     self._engine.set_mute_pipeline(True)
                     preparation_stop = asyncio.Event()
                     preparation_hold = asyncio.create_task(
-                        play_audio_loop(
+                        play_hold_audio_loop(
                             stop_event=preparation_stop,
                             sample_rate=(
                                 self._engine._audio_config.transport_out_sample_rate
@@ -915,7 +915,7 @@ class CustomToolManager:
 
                     # Start hold music as background task
                     hold_music_task = asyncio.create_task(
-                        play_audio_loop(
+                        play_hold_audio_loop(
                             stop_event=hold_music_stop_event,
                             sample_rate=sample_rate,
                             queue_frame=self._engine._transport_output.queue_frame,

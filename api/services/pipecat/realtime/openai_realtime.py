@@ -24,10 +24,12 @@ Adds:
 """
 
 import json
+import re
 from typing import Any
 
 from loguru import logger
 
+from api.services.configuration.temperature import normalize_model_name
 from api.services.pipecat.realtime.connection import BackgroundConnectionMixin
 from api.services.pipecat.realtime.conversation import (
     RealtimeConversationMixin,
@@ -66,6 +68,20 @@ class DograhOpenAIRealtimeLLMService(
 
     # Tool responses can span several assistant items and playback gaps.
     _workflow_tools_follow_voice_response = False
+
+    _REASONING_CAPABLE_REALTIME_RE = re.compile(
+        r"gpt-realtime-(?:[2-9]|[1-9]\d)(?:[.-]|$)"
+    )
+
+    def _strip_unsupported_reasoning(
+        self, settings: events.SessionProperties
+    ) -> events.SessionProperties:
+        if settings.reasoning is None or not settings.model:
+            return settings
+        base = normalize_model_name(settings.model)
+        if self._REASONING_CAPABLE_REALTIME_RE.search(base):
+            return settings
+        return super()._strip_unsupported_reasoning(settings)
 
     @property
     def opening_input_ready(self) -> bool:

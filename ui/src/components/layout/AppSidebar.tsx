@@ -10,6 +10,7 @@ import {
   CircleDollarSign,
   Database,
   FileText,
+  Funnel,
   Home,
   Key,
   LogOut,
@@ -136,6 +137,11 @@ const NAV_SECTIONS: SidebarNavSection[] = [
         title: "Campaigns",
         url: "/campaigns",
         icon: Megaphone,
+      },
+      {
+        title: "Lead Pipeline",
+        url: "/lead-pipeline",
+        icon: Funnel,
       },
       {
         title: "Recordings",

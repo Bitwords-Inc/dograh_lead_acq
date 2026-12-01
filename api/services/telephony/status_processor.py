@@ -6,10 +6,10 @@ introducing a circular import on the routes module.
 """
 
 from datetime import UTC, datetime
-from typing import Optional
+from typing import Any, Optional
 
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from api.db import db_client
 from api.db.workflow_run_client import append_unique_tags
@@ -19,6 +19,9 @@ from api.services.campaign.campaign_event_publisher import (
     notify_campaign_call_completed,
 )
 from api.services.campaign.campaign_retry import schedule_campaign_retry
+from api.services.lead_pipeline import (  # Lead Pipeline module
+    hooks as lead_pipeline_hooks,
+)
 from api.services.workflow.disposition_mapping import map_disposition
 from api.tasks.arq import enqueue_job
 from api.tasks.function_names import FunctionNames
@@ -98,6 +101,15 @@ class StatusCallbackRequest(BaseModel):
     duration: Optional[str] = None
 
     extra: dict = {}
+
+    @field_validator("duration", mode="before")
+    @classmethod
+    def _coerce_duration_to_str(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return str(v)
+        return v
 
 
 async def _process_status_update(workflow_run_id: int, status: StatusCallbackRequest):
@@ -223,6 +235,8 @@ async def _process_status_update(workflow_run_id: int, status: StatusCallbackReq
             await _enqueue_integrations_for_unconnected_run(
                 workflow_run_id, normalized_status.value
             )
+        if workflow_run.campaign_id:
+            await lead_pipeline_hooks.on_call_status_unconnected(workflow_run_id)
     elif normalized_status in IN_FLIGHT_STATUSES:
         # No-op while the call is in flight.
         pass

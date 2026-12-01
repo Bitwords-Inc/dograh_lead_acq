@@ -22,6 +22,9 @@ from api.services.campaign.errors import (
     ConcurrentSlotAcquisitionError,
 )
 from api.services.campaign.traffic_split import campaign_split, pick_variant
+from api.services.lead_pipeline import (  # Lead Pipeline module
+    hooks as lead_pipeline_hooks,
+)
 from api.services.quota_service import authorize_workflow_run_start
 from api.services.workflow.initial_context import merge_external_initial_context
 from api.services.workflow.run_creation import prepare_workflow_run_inputs
@@ -115,6 +118,11 @@ class CampaignCallDispatcher:
                             campaign.organization_id,
                         )
                     )
+                    await self._await_cleanup(
+                        lead_pipeline_hooks.on_campaign_call_dispatched(
+                            campaign, run.id
+                        )
+                    )
                     processed_run_ids.add(queued_run.id)
                 except (
                     ConcurrentSlotAcquisitionError,
@@ -134,6 +142,7 @@ class CampaignCallDispatcher:
                         state="failed",
                         processed_at=datetime.now(UTC),
                     )
+                    await lead_pipeline_hooks.on_queued_run_failed(campaign, queued_run)
 
         tasks = [asyncio.create_task(process_one(row)) for row in queued_runs]
         try:
@@ -337,6 +346,11 @@ class CampaignCallDispatcher:
                             campaign.organization_id,
                         )
                     )
+                    await self._await_cleanup(
+                        lead_pipeline_hooks.on_campaign_call_dispatched(
+                            campaign, workflow_run.id
+                        )
+                    )
                     raise
                 return workflow_run
 
@@ -445,6 +459,12 @@ class CampaignCallDispatcher:
                     queued_run_id=queued_run.id,
                     state="queued",
                 )
+            if workflow_run:
+                # Reconcile after queued_run state is updated so attempted
+                # rejections see state="failed" rather than "processing".
+                await lead_pipeline_hooks.on_campaign_call_finished(
+                    campaign, workflow_run.id
+                )
         finally:
             # Also release the raw slot if cancellation interrupted mapping it.
             try:
@@ -460,6 +480,9 @@ class CampaignCallDispatcher:
             - timedelta(seconds=rate_limiter.stale_call_timeout)
         )
         for recovery in pending:
+            await lead_pipeline_hooks.on_stale_dispatch_recovered(
+                recovery["workflow_run_id"]
+            )
             try:
                 await rate_limiter.reconcile_workflow_slot_mapping(
                     recovery["workflow_run_id"],

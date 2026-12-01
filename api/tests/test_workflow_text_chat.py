@@ -2973,9 +2973,84 @@ async def test_text_chat_tags_a_rejected_provider_key_as_the_users(
     finally:
         logger.remove(sink_id)
 
-    assert response.status_code == 200
+    assert response.status_code == 500
     [failure] = [record for record in records if record["extra"].get("classified")]
     assert failure["extra"]["error_source"] == "llm"
     assert failure["extra"]["error_type"] == "config_error"
     assert failure["extra"]["error_owner"] == "user"
     assert failure["extra"]["provider"] == "groq"
+
+
+@pytest.mark.asyncio
+async def test_text_chat_marks_fatal_llm_failure_as_failed(
+    db_session,
+    async_session,
+    test_client_factory,
+):
+    workflow_definition = {
+        "nodes": [
+            {
+                "id": "start",
+                "type": "startCall",
+                "position": {"x": 0, "y": 0},
+                "data": {
+                    "name": "Start",
+                    "prompt": "You are a helpful assistant.",
+                    "greeting": "Hello!",
+                    "is_start": True,
+                    "allow_interrupt": False,
+                    "add_global_prompt": False,
+                },
+            }
+        ],
+        "edges": [],
+    }
+    user, workflow = await _create_user_and_workflow(
+        db_session,
+        async_session,
+        workflow_definition=workflow_definition,
+        suffix="fatal-llm-failure",
+    )
+    greeting_llm = MockLLMService(
+        mock_chunks=MockLLMService.create_text_chunks("Hello!"), chunk_delay=0
+    )
+    failing_llm = _RejectedKeyLLM(mock_steps=[], chunk_delay=0.001)
+    annotate_failure_metadata(
+        failing_llm,
+        source=ErrorSource.LLM,
+        provider="openai",
+        error_owner=ErrorOwner.USER,
+    )
+
+    async with test_client_factory(user) as client:
+        with (
+            patch(
+                "api.services.workflow.text_chat_runner.create_llm_service",
+                side_effect=[greeting_llm, failing_llm],
+            ),
+            patch(
+                "api.services.workflow.text_chat_runner.db_client.has_active_recordings",
+                new=AsyncMock(return_value=False),
+            ),
+        ):
+            created = await client.post(
+                f"/api/v1/workflow/{workflow.id}/text-chat/sessions",
+                json={},
+            )
+            assert created.status_code == 200
+            session = created.json()
+            reply = await client.post(
+                f"/api/v1/workflow/{workflow.id}/text-chat/sessions/{session['workflow_run_id']}/messages",
+                json={"text": "Hi", "expected_revision": session["revision"]},
+            )
+
+    assert reply.status_code == 500
+    persisted = await db_session.get_workflow_run_text_session(
+        session["workflow_run_id"],
+        organization_id=user.selected_organization_id,
+    )
+    assert persisted.session_data["status"] == "error"
+    failed_turn = persisted.session_data["turns"][-1]
+    assert failed_turn["status"] == "failed"
+    assert any(event["type"] == "execution_error" for event in failed_turn["events"])
+    assert persisted.workflow_run.is_completed is False

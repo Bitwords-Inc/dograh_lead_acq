@@ -10,6 +10,7 @@ unit-testing.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,7 @@ from loguru import logger
 from pipecat.frames.frames import (
     LLMMessagesAppendFrame,
 )
+from pipecat.processors.frame_processor import FrameDirection
 from pipecat.utils.enums import EndTaskReason
 
 if TYPE_CHECKING:
@@ -27,19 +29,67 @@ if TYPE_CHECKING:
 # User-idle handling
 # ---------------------------------------------------------------------------
 
+GOODBYE_PLAYBACK_CAP_SECS = 8.0
 
-async def handle_user_idle(engine: "PipecatEngine", aggregator, attempt: int) -> None:
+
+async def handle_user_idle(
+    engine: "PipecatEngine",
+    aggregator,
+    attempt: int,
+    *,
+    after_greeting: bool = False,
+) -> None:
     """Execute the monitor's idle decision; timing and retry state live there."""
-    logger.info(f"Handling user_idle, attempt: {attempt}")
-    content = (
-        "The user has been quiet. Politely and briefly ask if they're still there in the language that the user has been speaking so far."
-        if attempt == 1
-        else "The user has been quiet. We will be disconnecting the call now. Wish them a good day in the language that the user has been speaking so far."
+    logger.info(
+        f"Handling user_idle, attempt: {attempt}, after_greeting: {after_greeting}"
     )
-    await aggregator.push_frame(
-        LLMMessagesAppendFrame([{"role": "user", "content": content}], run_llm=True)
-    )
-    if attempt > 1:
+    if after_greeting:
+        content = (
+            "The user has not responded yet after the greeting. Briefly ask "
+            "'Hello, can you hear me?' in the language that the call is in."
+        )
+    else:
+        content = (
+            "The user has been quiet. We will be disconnecting the call now. "
+            "Wish them a good day in the language that the user has been speaking so far."
+        )
+
+    frame = LLMMessagesAppendFrame([{"role": "user", "content": content}], run_llm=True)
+    is_realtime = bool(getattr(engine, "_is_realtime", False))
+
+    goodbye_speech = None
+    if not after_greeting:
+        speech_playback = getattr(engine, "speech_playback", None)
+        active_agent = getattr(engine, "active_agent", None)
+        llm_source = (
+            getattr(active_agent, "llm", None) if active_agent is not None else None
+        )
+        if speech_playback is not None and llm_source is not None:
+            try:
+                goodbye_speech = speech_playback.expect_response(
+                    source=llm_source, timeout=GOODBYE_PLAYBACK_CAP_SECS
+                )
+            except RuntimeError:
+                logger.warning(
+                    "Could not track idle goodbye speech; a response is already pending"
+                )
+
+    if is_realtime:
+        await aggregator.push_frame(frame)
+    else:
+        # In cascade mode, queue into the user aggregator so its own
+        # _handle_llm_messages_append adds the message and pushes LLMContextFrame
+        # downstream to the active agent.
+        await aggregator.queue_frame(frame, FrameDirection.DOWNSTREAM)
+
+    if not after_greeting:
+        if goodbye_speech is not None:
+            try:
+                await asyncio.wait_for(
+                    goodbye_speech.wait(), timeout=GOODBYE_PLAYBACK_CAP_SECS
+                )
+            except asyncio.TimeoutError:
+                logger.warning("Idle goodbye speech playback timed out; ending call")
         await engine.end_call_with_reason(
             EndTaskReason.USER_IDLE_MAX_DURATION_EXCEEDED.value
         )

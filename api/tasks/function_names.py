@@ -8,3 +8,5 @@ class FunctionNames:
     DELIVER_WEBHOOK = "deliver_webhook"
     COMPLETE_INACTIVE_TEXT_CHAT_SESSION = "complete_inactive_text_chat_session"
     FINALIZE_COMPLETED_TEXT_CHAT = "finalize_completed_text_chat"
+    PROCESS_LEAD_BATCH = "process_lead_batch"
+    PULL_LEAD_BATCH = "pull_lead_batch"

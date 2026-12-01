@@ -1253,3 +1253,37 @@ def expected_details(domain_uuid):
             },
         ],
     }
+
+
+@pytest.mark.asyncio
+async def test_verify_inbound_signature_respects_enforcement_setting(monkeypatch):
+    provider = CloudonixProvider(
+        {"bearer_token": "expected-secret", "domain_id": "example.cloudonix.net"}
+    )
+    monkeypatch.delenv("CLOUDONIX_ENFORCE_INBOUND_SIGNATURE", raising=False)
+    assert (
+        await provider.verify_inbound_signature(
+            "https://example.com/inbound",
+            {},
+            {"x-cx-apikey": "wrong-secret"},
+        )
+        is True
+    )
+
+    monkeypatch.setenv("CLOUDONIX_ENFORCE_INBOUND_SIGNATURE", "true")
+    assert (
+        await provider.verify_inbound_signature(
+            "https://example.com/inbound",
+            {},
+            {"x-cx-apikey": "wrong-secret"},
+        )
+        is False
+    )
+    assert (
+        await provider.verify_inbound_signature(
+            "https://example.com/inbound",
+            {},
+            {"x-cx-apikey": "expected-secret"},
+        )
+        is True
+    )

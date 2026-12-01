@@ -159,3 +159,16 @@ async def test_failed_call_records_twilio_sip_and_error_codes(
     assert gathered["telephony_sip_code"] == "404"
     assert gathered["telephony_error_code"] == "13224"
     assert gathered["call_status"] == "failed"
+
+
+@pytest.mark.parametrize(
+    ("raw_duration", "expected"),
+    [(12, "12"), (12.5, "12.5"), ("12", "12"), (None, None)],
+)
+def test_status_callback_request_coerces_numeric_duration(raw_duration, expected):
+    req = StatusCallbackRequest(
+        call_id="call-1",
+        status="completed",
+        duration=raw_duration,
+    )
+    assert req.duration == expected

@@ -3,12 +3,43 @@ import { ROLES } from "./types";
 
 const modelPatterns = new Map<string, RegExp | null>();
 
+export function normalizeModelName(model: unknown): string {
+    let base = String(model ?? "").trim().toLowerCase();
+    const slash = base.lastIndexOf("/");
+    if (slash !== -1) base = base.slice(slash + 1);
+    const colon = base.indexOf(":");
+    if (colon !== -1) base = base.slice(0, colon);
+    return base;
+}
+
+export function matchesModelRule(rule: string, model: unknown): boolean {
+    const raw = String(model ?? "");
+    const normalized = normalizeModelName(raw);
+    if (!normalized) return false;
+    const normalizedRule = normalizeModelName(rule);
+    if (normalizedRule === "gpt-live" || normalizedRule.startsWith("gpt-live-")) {
+        return normalized === "gpt-live" || normalized.startsWith("gpt-live-");
+    }
+    return raw === rule || normalized === normalizedRule;
+}
+
+export function findModelOptions(
+    modelOptions: Record<string, string[]> | undefined,
+    model: unknown,
+): string[] | undefined {
+    if (!modelOptions) return undefined;
+    const raw = String(model ?? "");
+    if (raw && Object.hasOwn(modelOptions, raw)) return modelOptions[raw];
+    const match = Object.entries(modelOptions).find(([rule]) => matchesModelRule(rule, raw));
+    return match?.[1];
+}
+
 function matchesModel(pattern: string, model: string): boolean {
     if (!modelPatterns.has(pattern)) {
         try { modelPatterns.set(pattern, new RegExp(pattern)); }
         catch { modelPatterns.set(pattern, null); }
     }
-    return modelPatterns.get(pattern)?.test(model) ?? false;
+    return modelPatterns.get(pattern)?.test(normalizeModelName(model)) ?? false;
 }
 
 export function connectionProviders(catalog: ModelConnectionCatalog): Record<string, ProviderCatalogEntry> {
@@ -57,9 +88,9 @@ export function fieldForModel(schema: FieldSchema, values: Record<string, unknow
 
 export function isFieldVisible(schema: FieldSchema, model?: unknown, language?: unknown): boolean {
     return schema.supported !== false
-        && (!schema.visible_for_models || schema.visible_for_models.includes(String(model || "")))
+        && (!schema.visible_for_models || schema.visible_for_models.some(rule => matchesModelRule(rule, model)))
         && (!schema.visible_for_languages || schema.visible_for_languages.includes(String(language || "").split("-", 1)[0].toLowerCase()))
-        && (!schema.hidden_for_models || !schema.hidden_for_models.includes(String(model || "")))
+        && (!schema.hidden_for_models || !schema.hidden_for_models.some(rule => matchesModelRule(rule, model)))
         && !schema.readOnly;
 }
 
@@ -151,8 +182,8 @@ export function resetDependentFields(settings: Record<string, unknown>, schema: 
         .filter(([name, field]) => name !== changed && resolveFieldSchema(field, schema).reset_on_change?.includes(changed))
         .map(([name, field]) => {
             const resolved = resolveFieldSchema(field, schema);
-            const parentValue = String(settings[changed] ?? "");
-            const modelDefault = resolved.model_options?.[parentValue]?.[0];
+            const parentValue = settings[changed];
+            const modelDefault = findModelOptions(resolved.model_options, parentValue)?.[0];
             return [name, modelDefault ?? null];
         });
     if (!dependents.length) return settings;

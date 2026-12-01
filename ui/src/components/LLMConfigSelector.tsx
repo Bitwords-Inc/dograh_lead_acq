@@ -16,10 +16,14 @@ import {
 
 interface SchemaProperty {
     type?: string;
+    title?: string;
+    description?: string;
     default?: string | number | boolean;
     enum?: string[];
     examples?: string[];
     $ref?: string;
+    secret?: boolean;
+    multiline?: boolean;
 }
 
 interface ProviderSchema {
@@ -28,6 +32,18 @@ interface ProviderSchema {
     $defs?: Record<string, SchemaProperty>;
 }
 
+const CONNECTION_EXTRA_FIELDS = [
+    "endpoint",
+    "base_url",
+    "project_id",
+    "location",
+    "credentials",
+    "aws_access_key",
+    "aws_secret_key",
+    "aws_region",
+    "bill_to",
+] as const;
+
 interface LLMConfigSelectorProps {
     provider: string;
     onProviderChange: (provider: string) => void;
@@ -35,6 +51,8 @@ interface LLMConfigSelectorProps {
     onModelChange: (model: string) => void;
     apiKey: string;
     onApiKeyChange: (apiKey: string) => void;
+    extraFields?: Record<string, string>;
+    onExtraFieldsChange?: (extraFields: Record<string, string>) => void;
 }
 
 export function LLMConfigSelector({
@@ -44,6 +62,8 @@ export function LLMConfigSelector({
     onModelChange,
     apiKey,
     onApiKeyChange,
+    extraFields,
+    onExtraFieldsChange,
 }: LLMConfigSelectorProps) {
     const [schemas, setSchemas] = useState<Record<string, ProviderSchema>>({});
     const [isManualModelInput, setIsManualModelInput] = useState(false);
@@ -194,15 +214,52 @@ export function LLMConfigSelector({
                 </div>
             </div>
 
-            <div className="space-y-2">
-                <Label>API Key</Label>
-                <Input
-                    type="text"
-                    placeholder="Enter API key"
-                    value={apiKey}
-                    onChange={(e) => onApiKeyChange(e.target.value)}
-                />
-            </div>
+            {(extraFields === undefined || !providerSchema || "api_key" in providerSchema.properties) && (
+                <div className="space-y-2">
+                    <Label>API Key</Label>
+                    <Input
+                        type="password"
+                        autoComplete="off"
+                        placeholder="Enter API key"
+                        value={apiKey}
+                        onChange={(e) => onApiKeyChange(e.target.value)}
+                    />
+                </div>
+            )}
+
+            {extraFields !== undefined && onExtraFieldsChange && providerSchema && (
+                CONNECTION_EXTRA_FIELDS.filter((fieldName) => fieldName in providerSchema.properties).map((fieldName) => {
+                    const prop = providerSchema.properties[fieldName];
+                    const resolved =
+                        prop?.$ref && providerSchema.$defs
+                            ? { ...providerSchema.$defs[prop.$ref.split("/").pop() || ""], ...prop }
+                            : prop;
+                    const label = resolved?.title || fieldName.replaceAll("_", " ");
+                    const isSecret = Boolean(resolved?.secret) || fieldName === "aws_secret_key" || fieldName === "credentials";
+                    const val = extraFields[fieldName] ?? "";
+                    return (
+                        <div key={fieldName} className="space-y-2">
+                            <Label className="capitalize">{label}</Label>
+                            <Input
+                                type={isSecret ? "password" : "text"}
+                                autoComplete="off"
+                                placeholder={
+                                    typeof resolved?.default === "string"
+                                        ? resolved.default
+                                        : `Enter ${label.toLowerCase()}`
+                                }
+                                value={val}
+                                onChange={(e) =>
+                                    onExtraFieldsChange({
+                                        ...extraFields,
+                                        [fieldName]: e.target.value,
+                                    })
+                                }
+                            />
+                        </div>
+                    );
+                })
+            )}
         </div>
     );
 }

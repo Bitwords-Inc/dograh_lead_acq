@@ -74,6 +74,15 @@ export interface VoicemailDetectionConfiguration extends AnswerSupervisorSetting
     provider?: string;
     model?: string;
     api_key?: string;
+    endpoint?: string;
+    base_url?: string;
+    project_id?: string;
+    location?: string;
+    credentials?: string;
+    aws_access_key?: string;
+    aws_secret_key?: string;
+    aws_region?: string;
+    bill_to?: string;
     system_prompt?: string;  // Overrides the built-in classifier instructions
 }
 
@@ -119,8 +128,8 @@ type WorkflowConfigurationBase = Omit<
 
 export type WorkflowConfigurations = WorkflowConfigurationBase & {
     ambient_noise_configuration: AmbientNoiseConfiguration;
-    max_call_duration: number;  // Maximum call duration in seconds
-    max_user_idle_timeout: number;  // Maximum user idle time in seconds
+    max_call_duration?: number;  // Maximum call duration in seconds
+    max_user_idle_timeout?: number;  // Maximum user idle time in seconds
     smart_turn_stop_secs: number;  // Timeout in seconds for incomplete turn detection
     turn_start_strategy: TurnStartStrategy;  // Strategy for detecting start of user turn/interruption
     turn_start_min_words: number;  // Minimum transcribed words required for minimum-word interruptions
@@ -144,8 +153,8 @@ const FALLBACK_WORKFLOW_CONFIGURATIONS: WorkflowConfigurations = {
         enabled: false,
         volume: 0.3
     },
-    max_call_duration: 300,
-    max_user_idle_timeout: 10,  // 10 seconds
+    max_call_duration: 900,
+    max_user_idle_timeout: 180,  // 3 minutes
     smart_turn_stop_secs: 2,  // 2 seconds
     turn_start_strategy: DEFAULT_TURN_START_STRATEGY,
     turn_start_min_words: DEFAULT_TURN_START_MIN_WORDS,

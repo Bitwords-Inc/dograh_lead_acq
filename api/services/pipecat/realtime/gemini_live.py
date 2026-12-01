@@ -23,6 +23,7 @@ Layers Dograh engine integration quirks onto upstream-pristine
 """
 
 import asyncio
+import re
 from typing import Any, cast
 
 from google.genai.types import Content, ContentDict, Part
@@ -92,6 +93,20 @@ class DograhGeminiLiveLLMService(RealtimeConversationMixin, GeminiLiveLLMService
     # ------------------------------------------------------------------
     # Hooks from upstream GeminiLiveLLMService
     # ------------------------------------------------------------------
+
+    @property
+    def _gemini_version(self) -> tuple[int, int] | None:
+        model = (self._settings.model or "").lower()
+        match = re.search(r"gemini(?:-[a-z]+)*-(\d+)(?:\.(\d+))?", model)
+        if not match:
+            return None
+        return (int(match.group(1)), int(match.group(2) or 0))
+
+    @property
+    def _is_gemini_3(self) -> bool:
+        """Apply Gemini-3+ Live behavior to Gemini 3 and later generations."""
+        version = self._gemini_version
+        return version is not None and version[0] >= 3
 
     def _should_connect_on_start(self) -> bool:
         # Hold the connection until the engine sets a system_instruction. This

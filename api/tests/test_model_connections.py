@@ -480,7 +480,11 @@ async def test_one_account_runs_standard_and_realtime_with_pinned_credentials(
         configuration={
             "version": 3,
             "mode": "realtime",
-            "llm": selection(row),
+            "llm": (
+                selection(row, model="gpt-4.1")
+                if provider == "openai"
+                else selection(row)
+            ),
             "realtime": selection(row),
         },
     )
@@ -541,7 +545,11 @@ async def test_snapshot_still_rejects_a_different_runtime_provider(catalog, prov
         configuration={
             "version": 3,
             "mode": "realtime",
-            "llm": selection(row),
+            "llm": (
+                selection(row, model="gpt-4.1")
+                if provider == "openai"
+                else selection(row)
+            ),
             "realtime": selection(row),
         },
     )

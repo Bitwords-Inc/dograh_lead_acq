@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 import aiohttp
 import nacl.exceptions
 import nacl.signing
-from fastapi import HTTPException, WebSocketDisconnect
+from fastapi import HTTPException, Response, WebSocketDisconnect
 from loguru import logger
 
 # 5-min replay window — matches Telnyx SDKs (Python/Node/Go/Ruby/PHP);
@@ -752,7 +752,7 @@ class TelnyxProvider(TelephonyProvider):
         return {"status": "ok"}
 
     @staticmethod
-    def generate_error_response(error_type: str, message: str) -> tuple:
+    def generate_error_response(error_type: str, message: str) -> Response:
         from fastapi import Response
 
         return Response(

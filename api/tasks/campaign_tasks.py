@@ -107,7 +107,6 @@ async def process_campaign_batch(
     """
     logger.info(f"Processing batch for campaign {campaign_id}, batch_size={batch_size}")
 
-    failed_count = 0
     try:
         # Process the batch
         processed_count = await campaign_call_dispatcher.process_batch(
@@ -119,27 +118,17 @@ async def process_campaign_batch(
         await publisher.publish_batch_completed(
             campaign_id=campaign_id,
             processed_count=processed_count,
-            failed_count=failed_count,
             batch_size=batch_size,
         )
 
         logger.info(
-            f"Campaign {campaign_id} batch completed: processed={processed_count}, "
-            f"failed={failed_count}"
+            f"Campaign {campaign_id} batch completed: processed={processed_count}"
         )
 
     except Exception as e:
         logger.error(f"Error processing batch for campaign {campaign_id}: {e}")
 
-        # Publish batch failed event
-        publisher = await get_campaign_event_publisher()
-        await publisher.publish_batch_failed(
-            campaign_id=campaign_id,
-            error=str(e),
-            processed_count=0,
-        )
-
-        # Update campaign state to failed
+        # Update campaign state to failed first so Redis errors never leave it running.
         await db_client.update_campaign(campaign_id=campaign_id, state="failed")
         await db_client.append_campaign_log(
             campaign_id=campaign_id,
@@ -148,4 +137,17 @@ async def process_campaign_batch(
             message=f"Batch processing failed: {e}",
             details={"error": str(e)},
         )
+
+        # Publish batch failed event
+        try:
+            publisher = await get_campaign_event_publisher()
+            await publisher.publish_batch_failed(
+                campaign_id=campaign_id,
+                error=str(e),
+                processed_count=0,
+            )
+        except Exception as pub_err:
+            logger.error(
+                f"Failed to publish batch_failed event for campaign {campaign_id}: {pub_err}"
+            )
         raise

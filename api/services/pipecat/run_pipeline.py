@@ -22,6 +22,7 @@ from api.schemas.workflow_configurations import (
 )
 from api.services.call_concurrency import call_concurrency
 from api.services.configuration.registry import ServiceProviders
+from api.services.configuration.temperature import is_openai_live_model
 from api.services.integrations import (
     IntegrationRuntimeContext,
     create_runtime_sessions,
@@ -161,11 +162,27 @@ def _create_answer_supervisor(
             usage_context="voicemail_detection",
         )
     else:
+        classifier_kwargs = {
+            key: voicemail_config[key]
+            for key in (
+                "endpoint",
+                "base_url",
+                "project_id",
+                "location",
+                "credentials",
+                "aws_access_key",
+                "aws_secret_key",
+                "aws_region",
+                "bill_to",
+            )
+            if voicemail_config.get(key)
+        }
         classifier_llm = create_llm_service_from_provider(
             provider=voicemail_config.get("provider", "openai"),
             model=voicemail_config.get("model", "gpt-4.1"),
             api_key=voicemail_config.get("api_key", ""),
             usage_context="voicemail_detection",
+            **classifier_kwargs,
         )
     classifier = AnswerClassificationService(
         classifier_llm,
@@ -265,7 +282,9 @@ def _create_non_realtime_user_turn_stop_strategies(
 def _create_realtime_user_turn_config(provider: str, model: str | None = None):
     """Return user turn strategies and optional local VAD for realtime providers."""
 
-    if provider == ServiceProviders.OPENAI_REALTIME.value and model == "gpt-live-1":
+    if provider == ServiceProviders.OPENAI_REALTIME.value and is_openai_live_model(
+        model or ""
+    ):
         # Live keeps listening while speaking and handles barge-in itself.
         return (
             UserTurnStrategies(
@@ -709,7 +728,8 @@ async def _run_pipeline_impl(
     run_workflow_json = run_definition.workflow_json
     run_configs = run_definition.workflow_configurations or {}
 
-    # Extract configurations from the version's workflow_configurations
+    # Platform-wide fixed call time limits (15 min total, 3 min caller idle);
+    # ignore any legacy per-workflow stored values.
     max_call_duration_seconds = DEFAULT_MAX_CALL_DURATION_SECONDS
     max_user_idle_timeout = DEFAULT_MAX_USER_IDLE_TIMEOUT_SECONDS
     keyterms = None  # Dictionary words for STT boosting
@@ -719,18 +739,9 @@ async def _run_pipeline_impl(
     )
 
     if run_configs:
-        if "max_call_duration" in run_configs:
-            max_call_duration_seconds = run_configs["max_call_duration"]
-
-        if "max_user_idle_timeout" in run_configs:
-            max_user_idle_timeout = run_configs["max_user_idle_timeout"]
-
-        if "dictionary" in run_configs:
-            dictionary = run_configs["dictionary"]
-            if dictionary and isinstance(dictionary, str):
-                keyterms = [
-                    term.strip() for term in dictionary.split(",") if term.strip()
-                ]
+        dictionary = run_configs.get("dictionary")
+        if dictionary and isinstance(dictionary, str):
+            keyterms = [term.strip() for term in dictionary.split(",") if term.strip()]
 
     # Resolve model overrides from the version onto global org config (skip
     # when the caller already resolved it).
@@ -1048,7 +1059,7 @@ async def _run_pipeline_impl(
             # Live publishes final user transcripts before delegation starts.
             realtime_service_mode=not (
                 user_config.realtime.provider == ServiceProviders.OPENAI_REALTIME.value
-                and user_config.realtime.model == "gpt-live-1"
+                and is_openai_live_model(user_config.realtime.model or "")
             ),
         )
         user_context_aggregator, assistant_context_aggregator = context_aggregator

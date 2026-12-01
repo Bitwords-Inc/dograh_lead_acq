@@ -1046,10 +1046,15 @@ async def test_idle_monitor_resumes_after_transfer_opening_or_recovery(failed):
     monitor.user_idle_timeout = 0.08
     idle = asyncio.Event()
 
-    async def on_idle(attempt):
+    async def on_idle(attempt, *, after_greeting=False):
         assert not harness.engine.transfer_in_progress
         assert not harness.engine.speech_playback.pending
-        assert attempt == 1
+        if failed:
+            assert attempt == 1
+            assert not after_greeting
+        else:
+            assert attempt == 0
+            assert after_greeting
         idle.set()
         monitor.cancel()
 

@@ -55,8 +55,9 @@ class CallMonitorProcessor(FrameProcessor):
     180-second budget, and the call's hard duration limit stays independent.
     Conversation monitoring starts on activation; the hard duration limit runs
     from pipeline startup. Timers run outside frame processing so a stalled
-    agent cannot stall them. After the greeting, idle waits are capped at three
-    seconds until the caller speaks, then use the workflow's configured timeout.
+    agent cannot stall them. After the greeting, the first idle wait is capped
+    at three seconds until the caller speaks or the post-greeting nudge fires,
+    then uses the workflow's configured timeout (180 seconds in production).
     """
 
     def __init__(
@@ -64,7 +65,7 @@ class CallMonitorProcessor(FrameProcessor):
         *,
         response_source: Callable[[], FrameProcessor | None],
         on_response_timeout: Callable[[FrameProcessor], None],
-        on_user_idle: Callable[[int], Awaitable[None]],
+        on_user_idle: Callable[..., Awaitable[None]],
         conversation_enabled: Callable[[], bool],
         greeting_finished: Callable[[], bool] = lambda: False,
         response_timeout: float = 35,
@@ -82,12 +83,15 @@ class CallMonitorProcessor(FrameProcessor):
         self._conversation_enabled = conversation_enabled
         self._greeting_finished = greeting_finished
         self._user_spoke_after_greeting = False
+        self._greeting_nudge_sent = False
         self._sources: dict[FrameProcessor, Callable[[], bool]] = {}
         self._response_watch: _ResponseWatch | None = None
         self._deadline: asyncio.TimerHandle | None = None
         self._deadline_kind: str | None = None
+        self._deadline_after_greeting = False
         self._revision = 0
         self._idle_task: asyncio.Task | None = None
+        self._idle_disconnecting = False
         self._retry_count = 0
         self._total_idle_events = 0
         self.on_idle_diagnostic: Callable[..., None] | None = None
@@ -137,6 +141,7 @@ class CallMonitorProcessor(FrameProcessor):
             self._response_during_user_turn = False
         self._user_turn_active = True
         self._waiting_for_user = False
+        self._idle_disconnecting = False
         self._retry_count = 0
         # Only an accepted interruption cancels an outstanding bot response.
         if self._deadline_kind == "idle":
@@ -209,6 +214,7 @@ class CallMonitorProcessor(FrameProcessor):
             self._active
             and not self._closed
             and not self._suspended
+            and not self._idle_disconnecting
             and self._conversation_enabled()
             and self._waiting_for_user
             and not user_active
@@ -225,6 +231,7 @@ class CallMonitorProcessor(FrameProcessor):
             self._deadline.cancel()
         self._deadline = None
         self._deadline_kind = None
+        self._deadline_after_greeting = False
 
     def _cancel_idle_action(self) -> None:
         if self._idle_task and self._idle_task is not asyncio.current_task():
@@ -235,9 +242,17 @@ class CallMonitorProcessor(FrameProcessor):
             return
         self._cancel_deadline()
         self._deadline_kind = "idle"
-        timeout = self.user_idle_timeout
-        if not self._user_spoke_after_greeting and self._greeting_finished():
-            timeout = min(timeout, 3.0)
+        after_greeting = (
+            not self._user_spoke_after_greeting
+            and not self._greeting_nudge_sent
+            and self._greeting_finished()
+        )
+        self._deadline_after_greeting = after_greeting
+        timeout = (
+            min(self.user_idle_timeout, 3.0)
+            if after_greeting
+            else self.user_idle_timeout
+        )
         self._deadline = asyncio.get_running_loop().call_later(
             timeout, self._idle_expired, self._revision
         )
@@ -245,11 +260,16 @@ class CallMonitorProcessor(FrameProcessor):
     def _idle_expired(self, revision: int) -> None:
         if revision != self._revision:
             return
+        after_greeting = self._deadline_after_greeting
         self._cancel_deadline()
         if not self._idle_eligible():
             return
         self._waiting_for_user = False
-        self._retry_count += 1
+        if after_greeting:
+            self._greeting_nudge_sent = True
+        else:
+            self._retry_count += 1
+            self._idle_disconnecting = True
         self._total_idle_events += 1
         if self.on_idle_diagnostic is not None:
             try:
@@ -271,7 +291,7 @@ class CallMonitorProcessor(FrameProcessor):
             ):
                 return
             try:
-                await self._on_user_idle(attempt)
+                await self._on_user_idle(attempt, after_greeting=after_greeting)
             except Exception:
                 logger.exception("Could not request the call's idle reminder")
                 # The already-armed response deadline still bounds this failure.
@@ -362,7 +382,7 @@ class CallMonitorProcessor(FrameProcessor):
             self._cancel_deadline()
         watch = self._response_watch
         if watch is None or watch.source is not source:
-            self.cancel()
+            self.cancel(cancel_idle_action=False)
             watch = _ResponseWatch(source=source, confirmed=confirmed)
             self._response_watch = watch
             self._renew_deadline(watch)
@@ -372,10 +392,11 @@ class CallMonitorProcessor(FrameProcessor):
         # Repeated requests/retries without delivered audio do not buy time.
         return watch
 
-    def cancel(self) -> None:
+    def cancel(self, *, cancel_idle_action: bool = True) -> None:
         """Invalidate the current response on interruption or handoff."""
         self._cancel_deadline()
-        self._cancel_idle_action()
+        if cancel_idle_action:
+            self._cancel_idle_action()
         self._response_watch = None
         self._waiting_for_user = False
 
@@ -504,7 +525,7 @@ class CallMonitorProcessor(FrameProcessor):
             and not watch.awaiting_generation
             and not watch.tools
         ):
-            self.cancel()
+            self.cancel(cancel_idle_action=False)
             self._waiting_for_user = True
         if outcome is PlaybackOutcome.PLAYED:
             self._waiting_for_user = True
@@ -526,7 +547,7 @@ class CallMonitorProcessor(FrameProcessor):
             and not watch.awaiting_generation
             and not watch.awaiting_tool_response
         ):
-            self.cancel()
+            self.cancel(cancel_idle_action=False)
             self._waiting_for_user = True
             self._arm_idle()
         # Empty and tool-only generations keep the deadline until their

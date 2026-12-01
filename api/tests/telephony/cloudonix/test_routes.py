@@ -273,3 +273,29 @@ async def test_agent_stream_handshake_timeout_closes_socket(monkeypatch):
     )
 
     websocket.close.assert_awaited_once_with(code=4408, reason="Handshake timeout")
+
+
+def test_cloudonix_inbound_fallback_returns_xml_with_200():
+    from fastapi import FastAPI, Response
+    from fastapi.testclient import TestClient
+
+    from api.routes.telephony import router
+
+    res = CloudonixProvider.generate_error_response("SYSTEM_UNAVAILABLE", "Down")
+    assert isinstance(res, Response)
+    assert res.media_type == "application/xml"
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    with patch(
+        "api.routes.telephony._detect_provider",
+        new=AsyncMock(return_value=CloudonixProvider),
+    ):
+        response = client.post(
+            "/telephony/inbound/fallback",
+            data={"CallSid": "cx-1"},
+        )
+    assert response.status_code == 200
+    assert "application/xml" in response.headers["content-type"]
+    assert "<Hangup" in response.text

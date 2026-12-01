@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from loguru import logger
+
 from api.db.models import WorkflowRunModel
 from api.services.configuration.run_model_configuration import (
     get_effective_ai_model_configuration_for_run,
@@ -31,7 +33,10 @@ async def create_qa_llm_service(
 
     if not qa_data.qa_use_workflow_llm:
         provider = qa_data.qa_provider or "openai"
-        model = qa_data.qa_model or "default"
+        model = (qa_data.qa_model or "").strip()
+        if not model or model == "default":
+            logger.warning("QA model not set")
+            return None
         api_key = qa_data.qa_api_key
         if not api_key:
             return None

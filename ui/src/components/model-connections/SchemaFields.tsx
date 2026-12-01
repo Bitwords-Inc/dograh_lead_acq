@@ -12,7 +12,7 @@ import { VoiceSelector } from "@/components/VoiceSelector";
 import { VoiceSelectorModal } from "@/components/VoiceSelectorModal";
 import { LANGUAGE_DISPLAY_NAMES } from "@/constants/languages";
 
-import { fieldForModel, isFieldVisible, resolveFieldSchema, schemaDefaults } from "./configuration";
+import { fieldForModel, findModelOptions, isFieldVisible, resolveFieldSchema, schemaDefaults } from "./configuration";
 import { ConfigurationSelect } from "./ConfigurationSelect";
 import { getStaticVoices } from "./staticVoices";
 import type { FieldSchema, ServiceRole } from "./types";
@@ -74,7 +74,7 @@ function ValueInput({ id, name, schema, value, onChange, secret, required, provi
         () => (schema.enum || concrete.enum || schema.examples)?.map(String),
         [schema.enum, concrete.enum, schema.examples],
     );
-    const hasModelOptions = !schema.model_options || Boolean(model && schema.model_options[model]);
+    const hasModelOptions = !schema.model_options || Boolean(model && findModelOptions(schema.model_options, model));
     const staticVoices = useMemo(() => {
         if (!provider || !hasModelOptions) return undefined;
         return getStaticVoices(provider, options, model);
@@ -158,7 +158,7 @@ export function SchemaFields({ schema, values, onChange, secret = false, configu
             const configured = secret && configuredFields.includes(name);
             const editing = !configured || replacing.includes(name);
             const removing = configured && values[name] === null;
-            const suggestions = field.model_options?.[String(resolvedValues.model || "")];
+            const suggestions = findModelOptions(field.model_options, resolvedValues.model);
             const label = field.title || name.replaceAll("_", " ");
             const fullWidth = field.multiline || field.type === "array" || field.anyOf?.some(option => option.type === "array") || (role === "tts" && name === "voice");
             // Remount a dependent input when what it depends on changes, so local

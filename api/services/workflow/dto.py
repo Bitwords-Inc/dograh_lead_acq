@@ -942,7 +942,7 @@ class WebhookNodeData(BaseNodeData):
                 PropertyOption(value="azure", label="Azure OpenAI"),
                 PropertyOption(value="openrouter", label="OpenRouter"),
                 PropertyOption(value="google", label="Google Gemini"),
-                PropertyOption(value="anthropic", label="Anthropic"),
+                PropertyOption(value="groq", label="Groq"),
             ],
             "display_options": DisplayOptions(show={"qa_use_workflow_llm": [False]}),
         },

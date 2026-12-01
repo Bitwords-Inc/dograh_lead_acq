@@ -278,6 +278,31 @@ class KnowledgeBaseClient(BaseDBClient):
             logger.info(f"Updated document {document_id} status to {status}")
             return document
 
+    @staticmethod
+    def _validate_vector_dimension(
+        vector: Optional[List[float]], *, model_name: Optional[str] = None
+    ) -> None:
+        if vector is not None and len(vector) != 1536:
+            model_desc = f" for model {model_name!r}" if model_name else ""
+            raise ValueError(
+                f"Expected 1536-dimensional embedding vector{model_desc}, "
+                f"got {len(vector)} dimensions."
+            )
+
+    @classmethod
+    def _validate_chunk_dimensions(cls, chunks: List[KnowledgeBaseChunkModel]) -> None:
+        for chunk in chunks:
+            embedding = getattr(chunk, "embedding", None)
+            if embedding is not None:
+                cls._validate_vector_dimension(
+                    list(embedding), model_name=getattr(chunk, "embedding_model", None)
+                )
+            elif getattr(chunk, "embedding_dimension", None) not in (None, 1536):
+                raise ValueError(
+                    f"Knowledge base chunks require 1536-dimensional embeddings, "
+                    f"got {chunk.embedding_dimension}."
+                )
+
     async def create_chunks_batch(
         self,
         chunks: List[KnowledgeBaseChunkModel],
@@ -290,6 +315,7 @@ class KnowledgeBaseClient(BaseDBClient):
         Returns:
             List of created chunks with IDs
         """
+        self._validate_chunk_dimensions(chunks)
         async with self.async_session() as session:
             session.add_all(chunks)
             await session.commit()
@@ -307,6 +333,7 @@ class KnowledgeBaseClient(BaseDBClient):
         chunks: List[KnowledgeBaseChunkModel],
     ) -> List[KnowledgeBaseChunkModel]:
         """Replace all chunks for a document with a new precomputed batch."""
+        self._validate_chunk_dimensions(chunks)
         async with self.async_session() as session:
             await session.execute(
                 delete(KnowledgeBaseChunkModel).where(
@@ -377,6 +404,7 @@ class KnowledgeBaseClient(BaseDBClient):
         Returns:
             List of dictionaries with chunk data and similarity scores, ordered by similarity (highest first)
         """
+        self._validate_vector_dimension(query_embedding, model_name=embedding_model)
         async with self.async_session() as session:
             # Get the raw connection to execute directly with asyncpg
             # This avoids parameter binding issues with text() and asyncpg

@@ -1963,7 +1963,7 @@ class TestCustomToolManagerUnit:
                 new=AsyncMock(return_value=transfer_manager),
             ),
             patch(
-                "api.services.workflow.pipecat_engine_custom_tools.play_audio_loop",
+                "api.services.workflow.pipecat_engine_custom_tools.play_hold_audio_loop",
                 new=AsyncMock(return_value=None),
             ),
         ):
@@ -2160,7 +2160,7 @@ class TestCustomToolManagerUnit:
                 new=AsyncMock(return_value=transfer_manager),
             ),
             patch(
-                "api.services.workflow.pipecat_engine_custom_tools.play_audio_loop",
+                "api.services.workflow.pipecat_engine_custom_tools.play_hold_audio_loop",
                 new=AsyncMock(return_value=None),
             ),
             patch(
