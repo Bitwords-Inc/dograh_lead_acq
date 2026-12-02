@@ -857,6 +857,17 @@ class CustomToolManager:
                         f"resolution_id={resolved_transfer.resolution_id or ''} "
                         f"destination={masked_destination} timeout={timeout_seconds}"
                     )
+                    raw_args = function_call_params.arguments or {}
+                    whisper_text = (
+                        raw_args.get("summary")
+                        or raw_args.get("context")
+                        or raw_args.get("whisper_text")
+                    )
+                    if isinstance(whisper_text, str):
+                        whisper_text = whisper_text.strip() or None
+                    else:
+                        whisper_text = None
+
                     transfer_result = await provider.transfer_call(
                         destination=destination,
                         transfer_id=transfer_id,
@@ -867,6 +878,7 @@ class CustomToolManager:
                             if introduction_audio_url
                             else {}
                         ),
+                        **({"whisper_text": whisper_text} if whisper_text else {}),
                     )
                 except Exception as e:
                     logger.error(f"Transfer provider failed: {e}")

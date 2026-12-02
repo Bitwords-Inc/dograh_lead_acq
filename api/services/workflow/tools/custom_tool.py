@@ -20,7 +20,7 @@ from api.errors.failure import (
 from api.services.configuration.masking import mask_key
 from api.utils.credential_auth import build_auth_header
 from api.utils.template_renderer import (
-    get_nested_value,
+    render_body_template,
     render_template,
     render_url_template,
 )
@@ -34,8 +34,6 @@ TYPE_MAP = {
     "object": "object",
     "array": "array",
 }
-
-_FULL_PLACEHOLDER = re.compile(r"^\{\{\s*([^|\s}]+)(?:\s*\|[^}]*)?\s*\}\}$")
 
 
 def custom_tool_function_name(name: str) -> str:
@@ -94,7 +92,18 @@ def tool_to_function_schema(tool: Any) -> dict[str, Any]:
         definition.get("type") == "transfer_call"
         and config.get("destination_source", "static") != "dynamic"
     ):
-        parameters = []
+        parameters = [
+            {
+                "name": "summary",
+                "type": "string",
+                "description": (
+                    "Optional brief 1-2 sentence summary of the caller's name, "
+                    "company, and what they are interested in, spoken to the "
+                    "recipient before connecting the call."
+                ),
+                "required": False,
+            }
+        ]
     elif (
         definition.get("type") == "transfer_call"
         and config.get("destination_source", "static") == "dynamic"
@@ -273,26 +282,6 @@ def _resolve_preset_parameters(
         )
 
     return resolved
-
-
-def render_body_template(template: Any, context: dict[str, Any]) -> Any:
-    """Render a JSON template while preserving whole-placeholder value types."""
-    if isinstance(template, dict):
-        return {
-            render_template(str(key), context): render_body_template(value, context)
-            for key, value in template.items()
-        }
-    if isinstance(template, list):
-        return [render_body_template(value, context) for value in template]
-    if not isinstance(template, str):
-        return template
-
-    match = _FULL_PLACEHOLDER.fullmatch(template)
-    if match:
-        value = get_nested_value(context, match.group(1))
-        if value is not None and not isinstance(value, str):
-            return value
-    return render_template(template, context)
 
 
 async def execute_http_tool(
