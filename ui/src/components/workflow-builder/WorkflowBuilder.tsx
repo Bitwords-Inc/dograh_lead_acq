@@ -8,8 +8,11 @@ import { useEffect, useRef, useState } from 'react';
 
 import { getBuilderSessionApiV1WorkflowBuilderSessionIdGet, openWorkflowBuilderSessionApiV1WorkflowBuilderWorkflowWorkflowIdSessionPost, saveBuilderSessionApiV1WorkflowBuilderSessionIdSavePost } from '@/client/sdk.gen';
 import type { BuilderSession, BuilderTurnRequest } from '@/client/types.gen';
+import { useModelSetup } from '@/components/onboarding/useModelSetup';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { BuilderDograhGate } from '@/components/workflow-builder/BuilderDograhGate';
+import { BUILDER_STARTERS,BuilderPromptPlaceholder } from '@/components/workflow-builder/BuilderPromptPlaceholder';
 import { PlanApprovalCard } from '@/components/workflow-builder/PlanApprovalCard';
 import { QuestionCards } from '@/components/workflow-builder/QuestionCards';
 import { ToolApprovalCard } from '@/components/workflow-builder/ToolApprovalCard';
@@ -17,6 +20,7 @@ import { useBuilderExecution } from '@/components/workflow-builder/useBuilderExe
 import { PostHogEvent } from '@/constants/posthog-events';
 import { detailFromError } from '@/lib/apiError';
 import { useAuth } from '@/lib/auth';
+import { createUuid } from '@/lib/uuid';
 
 type WorkflowBuilderProps = {
     workflowId?: number;
@@ -41,7 +45,13 @@ export function WorkflowBuilder({ workflowId, disabled = false, onSaved, onBusyC
     const bottom = useRef<HTMLDivElement>(null);
     const composer = useRef<HTMLTextAreaElement>(null);
     const openedTracked = useRef(false);
+    const hasTyped = useRef(false);
     const shownInterrupts = useRef<Set<string>>(new Set());
+    // OSS users can compose a request before connecting their Dograh account.
+    const { dograh, selfHosted, checking: checkingDograh, ensureSetup, setupModal } = useModelSetup('builder');
+    const needsDograh = dograh.status === 'missing' || dograh.status === 'invalid';
+    const showDograhGate = needsDograh && !selfHosted;
+    const refreshDograh = dograh.refresh;
 
     const execution = useBuilderExecution({
         getAccessToken, onSaved,
@@ -72,7 +82,7 @@ export function WorkflowBuilder({ workflowId, disabled = false, onSaved, onBusyC
         const controller = new AbortController();
         execution.detach(); setSession(null); setSessionId(''); setError(null); setRestoring(true);
         const id = new URL(window.location.href).searchParams.get('session');
-        if (!workflowId && !id) { setSessionId(crypto.randomUUID()); setRestoring(false); }
+        if (!workflowId && !id) { setSessionId(createUuid()); setRestoring(false); }
         else {
             void (async () => {
                 try {
@@ -95,6 +105,15 @@ export function WorkflowBuilder({ workflowId, disabled = false, onSaved, onBusyC
     // The authenticated user and organization identify this conversation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [authLoading, user?.id, organization, workflowId, restoreAttempt]);
+
+    // A refusal that points at the Models page means the key changed since the
+    // status was read; refresh it so the next submission can offer setup.
+    useEffect(() => { if (error?.includes('Models page')) void refreshDograh(); }, [error, refreshDograh]);
+    // Once reconnected here, that refusal no longer applies.
+    const onDograhConnected = async () => {
+        await refreshDograh();
+        setError(current => current?.includes('Models page') ? null : current);
+    };
 
     useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [session?.messages?.length, session?.pending?.length, status]);
 
@@ -123,12 +142,15 @@ export function WorkflowBuilder({ workflowId, disabled = false, onSaved, onBusyC
         ? { ...message, content: message.content.replace(/\n\nReview the preview and save a draft when ready\.$/, '') }
         : message);
     const isStarting = !restoring && !session?.messages?.length && !awaitingUser && !session?.proposal && !busy && !optimisticMessage && !session?.can_continue;
+    // Animated starter prompts: only on the empty first screen of a *new* agent,
+    // and only until the user types (never re-animate once they've engaged).
+    const showAnimatedPlaceholder = isStarting && !workflowId && !hasTyped.current && input === '';
     useEffect(() => { if (isStarting) composer.current?.focus(); }, [isStarting]);
     const newConversation = () => {
         posthog.capture(PostHogEvent.BUILDER_NEW_CONVERSATION, { session_id: sessionId });
         shownInterrupts.current.clear();
-        execution.detach(); setSession(null); setInput(''); setError(null); setOptimisticMessage(''); setStatus('');
-        setSessionId(crypto.randomUUID());
+        hasTyped.current = false; execution.detach(); setSession(null); setInput(''); setError(null); setOptimisticMessage(''); setStatus('');
+        setSessionId(createUuid());
         const url = new URL(window.location.href); url.searchParams.delete('session');
         window.history.replaceState(window.history.state, '', url);
     };
@@ -144,7 +166,8 @@ export function WorkflowBuilder({ workflowId, disabled = false, onSaved, onBusyC
         return result.data.workflow_id;
     };
     const send = async (content: Pick<BuilderTurnRequest, 'message' | 'answers' | 'approval' | 'tool_approval'> = {}) => {
-        if (!user || !sessionId || busy || saving || restoring || disabled) return;
+        if (!user || !sessionId || busy || saving || restoring || disabled || showDograhGate || checkingDograh) return;
+        if (!await ensureSetup()) return;
         // The brief: first user message of the session separates "tried" from
         // "just opened". Later turns are iteration, not a fresh attempt.
         if (content.message && !session?.messages?.length) {
@@ -169,7 +192,7 @@ export function WorkflowBuilder({ workflowId, disabled = false, onSaved, onBusyC
             const url = new URL(window.location.href); url.searchParams.set('session', sessionId);
             window.history.replaceState(window.history.state, '', url);
         }
-        await execution.start(sessionId, { request_id: crypto.randomUUID(), checkpoint: session?.checkpoint ?? null, workflow_id: workflowId, ...content });
+        await execution.start(sessionId, { request_id: createUuid(), checkpoint: session?.checkpoint ?? null, workflow_id: workflowId, ...content });
         setOptimisticMessage('');
     };
     const testAgent = async () => {
@@ -192,7 +215,7 @@ export function WorkflowBuilder({ workflowId, disabled = false, onSaved, onBusyC
         <div className={`mx-auto grid w-full max-w-3xl flex-1 ${isStarting ? 'content-center' : ''}`}>
             <section className={`flex min-w-0 flex-col ${isStarting ? '' : 'min-h-[650px] rounded-2xl border bg-muted/20'}`}>
                 <div className={isStarting ? 'space-y-5 px-4 pb-6 text-center' : 'max-h-[65vh] min-h-[380px] flex-1 space-y-5 overflow-y-auto p-5 md:p-7'} aria-live="polite">
-                    {restoring ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Restoring conversation…</div> : isStarting && <div>
+                    {restoring ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Restoring conversation…</div> : isStarting && !showDograhGate && <div>
                         <h2 className="text-2xl font-medium tracking-tight">{workflowId ? 'What would you like to change?' : 'What should your agent do?'}</h2>
                         <p className="mt-3 text-sm leading-6 text-muted-foreground">{workflowId ? 'Start a conversation to refine this agent. The builder will use your current saved workflow.' : 'Describe who it should speak with and what it needs to do.'}</p>
                     </div>}
@@ -208,9 +231,9 @@ export function WorkflowBuilder({ workflowId, disabled = false, onSaved, onBusyC
                     </div>}
                     {error && <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}
                         {!sessionId && !restoring && <Button variant="outline" size="sm" onClick={() => setRestoreAttempt(value => value + 1)}>Retry restoring conversation</Button>}
-                        {error.includes('/model-configurations') && <Link href="/model-configurations" className="mt-2 block font-medium underline">Open Model Configurations</Link>}
+                        {error.includes('Models page') && <Link href="/model-configurations" className="mt-2 block font-medium underline">Open Models page</Link>}
                     </div>}
-                    {!busy && !awaitingUser && session?.can_continue && <Button variant="outline" disabled={disabled || saving} onClick={() => void send()}>Resume building</Button>}
+                    {!busy && !awaitingUser && !showDograhGate && session?.can_continue && <Button variant="outline" disabled={disabled || saving || checkingDograh} onClick={() => void send()}>Resume building</Button>}
                     <div ref={bottom} />
                 </div>
                 {!workflowId && session?.proposal && <div className="px-5 pt-4 md:px-7">
@@ -219,12 +242,18 @@ export function WorkflowBuilder({ workflowId, disabled = false, onSaved, onBusyC
                         {saving ? 'Preparing agent…' : 'Test agent'}
                     </Button>
                 </div>}
-                <form className={`rounded-xl border bg-background p-3 ${isStarting ? 'shadow-sm' : 'm-4'}`} onSubmit={event => { event.preventDefault(); if (input.trim()) void send({ message: input.trim() }); }}>
-                    <Textarea ref={composer} aria-label="Describe your agent or request a change" placeholder={pendingApproval ? 'Review the requirements above to continue…' : pendingToolApproval ? 'Review the tool above to continue…' : pendingQuestions.length ? 'Answer the questions above to continue…' : workflowId || session?.proposal ? 'Ask for a change to your agent…' : 'Build me an agent that…'} className="min-h-[80px] resize-none border-0 shadow-none focus-visible:ring-0" value={input} maxLength={12000} disabled={busy || saving || restoring || awaitingUser || disabled || !sessionId}
-                        onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (input.trim()) void send({ message: input.trim() }); } }} />
-                    <div className="flex items-center justify-between"><span className="pl-3 text-xs text-muted-foreground">Shift + Enter for a new line</span><Button type="submit" size="icon" aria-label="Send message" disabled={!input.trim() || !sessionId || busy || saving || restoring || disabled || authLoading || !user || awaitingUser}><ArrowUp className="h-4 w-4" /></Button></div>
-                </form>
+                {showDograhGate ? <div className={isStarting ? '' : 'm-4'}>
+                    <BuilderDograhGate reason={dograh.status as 'missing' | 'invalid'} offerBlankCanvas={!workflowId} onConnected={onDograhConnected} />
+                </div> : <form className={`rounded-xl border bg-background p-3 ${isStarting ? 'shadow-sm' : 'm-4'}`} onSubmit={event => { event.preventDefault(); if (input.trim()) void send({ message: input.trim() }); }}>
+                    <div className="relative">
+                        <Textarea ref={composer} aria-label="Describe your agent or request a change" placeholder={showAnimatedPlaceholder ? '' : pendingApproval ? 'Review the requirements above to continue…' : pendingToolApproval ? 'Review the tool above to continue…' : pendingQuestions.length ? 'Answer the questions above to continue…' : workflowId || session?.proposal ? 'Ask for a change to your agent…' : 'Build me an agent that…'} className="min-h-[80px] resize-none border-0 shadow-none focus-visible:ring-0" value={input} maxLength={12000} disabled={busy || saving || restoring || awaitingUser || disabled || !sessionId}
+                            onChange={event => { if (event.target.value !== '') hasTyped.current = true; setInput(event.target.value); }} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (input.trim()) void send({ message: input.trim() }); } }} />
+                        <BuilderPromptPlaceholder examples={BUILDER_STARTERS} active={showAnimatedPlaceholder} />
+                    </div>
+                    <div className="flex items-center justify-between"><span className="pl-3 text-xs text-muted-foreground">Shift + Enter for a new line</span><Button type="submit" size="icon" aria-label="Send message" disabled={!input.trim() || !sessionId || busy || saving || restoring || disabled || authLoading || !user || awaitingUser || checkingDograh}><ArrowUp className="h-4 w-4" /></Button></div>
+                </form>}
             </section>
         </div>
+        {setupModal}
     </div>;
 }

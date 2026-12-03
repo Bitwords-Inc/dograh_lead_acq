@@ -13,6 +13,7 @@ from typing import (
     Union,
 )
 
+from opentelemetry import trace as otel_trace
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
@@ -367,6 +368,22 @@ class PipecatEngine:
         if not tracing_ctx:
             return None
         return tracing_ctx.get_turn_context() or tracing_ctx.get_conversation_context()
+
+    def _conversation_trace_parent(self) -> dict | None:
+        """Identify the conversation span so post-call work can nest under it."""
+        tracing_ctx: TracingContext | None = getattr(
+            self.call_worker, "_tracing_context", None
+        )
+        context = tracing_ctx.get_conversation_context() if tracing_ctx else None
+        if context is None:
+            return None
+        span_context = otel_trace.get_current_span(context).get_span_context()
+        if not span_context.is_valid:
+            return None
+        return {
+            "trace_id": format(span_context.trace_id, "032x"),
+            "span_id": format(span_context.span_id, "016x"),
+        }
 
     async def initialize(self):
         # TODO: May be set_node in a separate task so that we return from initialize immediately
@@ -838,23 +855,28 @@ class PipecatEngine:
             run_in_background=False,
         )
 
-    async def extract_variables_standalone(self, node: Node) -> Optional[dict]:
-        """Run one node's extraction on an engine that never owned a pipeline.
+    async def freeze_final_extraction_standalone(
+        self,
+        node: Node | None,
+        *,
+        call_status: str,
+        disposition_mapping: dict[str, str],
+    ) -> None:
+        """Freeze the final extraction on an engine that never owned a pipeline.
 
-        A text chat ends outside any pipeline -- every turn builds and tears one
-        down, and the session-end request arrives with none running -- so its
-        final extraction cannot come through ``_end_call``. This hands that path
-        the single piece of ``initialize`` extraction needs, without opening MCP
-        sessions or pushing LLM settings for a conversation that is already over.
-
-        Callers own the resulting values; ``self._gathered_context`` is updated
-        in place as usual, but nothing here persists it.
+        A text chat ended by the user or by inactivity has no running engine --
+        every turn builds and tears down its own pipeline -- so ``_end_call``
+        never runs for it. This records the same handoff ``_end_call`` records
+        for a deferred call, with ``call_status`` as the disposition fallback,
+        so the completion worker extracts the node's variables and the
+        disposition. Callers persist ``final_extraction_logs`` and
+        ``final_extraction_metadata``.
         """
-        if self._variable_extraction_manager is None:
-            self._variable_extraction_manager = VariableExtractionManager(self)
         self.active_agent.current_node = node
-        return await self._perform_variable_extraction_if_needed(
-            node, run_in_background=False
+        self._disposition_mapping = dict(disposition_mapping)
+        self._gathered_context[CALL_DISPOSITION_CONTEXT_KEY] = call_status
+        await self._defer_terminal_extraction(
+            call_status, should_extract_disposition=True
         )
 
     def _snapshot_extraction_request(self, node: Node | None) -> dict | None:
@@ -930,6 +952,9 @@ class PipecatEngine:
         agent = self.active_agent
         self._final_extraction_snapshot = {
             "version": 1,
+            # Read before teardown: the conversation span is gone once the
+            # pipeline finishes, and the worker extracts after that.
+            "trace_parent": self._conversation_trace_parent(),
             "requests": requests,
             "disposition": {
                 "options": options,
@@ -1584,6 +1609,11 @@ class PipecatEngine:
                 self._end_call(call_status, abort_immediately), name="call-shutdown"
             )
         await asyncio.shield(self._shutdown_task)
+
+    async def wait_for_call_shutdown(self) -> None:
+        """Wait for teardown started by ``end_call_with_reason`` to finish."""
+        if self._shutdown_task is not None:
+            await asyncio.shield(self._shutdown_task)
 
     async def _end_call(
         self,
