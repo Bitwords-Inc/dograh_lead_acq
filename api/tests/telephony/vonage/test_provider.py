@@ -277,3 +277,19 @@ async def test_vonage_events_route_rejects_invalid_signature_with_401():
     assert exc_info.value.status_code == 401
     assert exc_info.value.detail == "Invalid webhook signature"
     process_status.assert_not_awaited()
+
+
+def test_vonage_generate_validation_error_response():
+    from fastapi import Response
+
+    from api.errors.telephony_errors import TelephonyError
+
+    res = VonageProvider.generate_validation_error_response(
+        TelephonyError.GENERAL_AUTH_FAILED
+    )
+    assert isinstance(res, Response)
+    assert res.media_type == "application/json"
+    ncco = json.loads(res.body.decode())
+    assert ncco[0]["action"] == "talk" and ncco[0]["text"]
+    # NCCO has no hangup action; the call ends after the last action.
+    assert len(ncco) == 1

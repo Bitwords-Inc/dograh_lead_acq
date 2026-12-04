@@ -95,7 +95,7 @@ async def test_introduction_preparation_and_dial_order(
         ),
     )
     monkeypatch.setattr(tools, "prepare_transfer_introduction", preparation)
-    monkeypatch.setattr(tools, "play_audio_loop", hold)
+    monkeypatch.setattr(tools, "play_hold_audio_loop", hold)
     callback = AsyncMock()
     await asyncio.wait_for(
         manager._create_transfer_call_handler(tool, "transfer_call")(

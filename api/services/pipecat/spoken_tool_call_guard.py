@@ -268,6 +268,14 @@ class SpokenToolCallGuard:
                 return True
         return False
 
+    @property
+    def _effective_boundary(self) -> bool:
+        return self._at_boundary or (
+            bool(self._held)
+            and self._held_boundary
+            and self._held.rstrip().endswith(":")
+        )
+
     def _structured(self, raw: str) -> bool:
         """Recognize a complete wrapper; return whether it should be suppressed."""
         if len(raw) > self.MAX_PENDING_CHARS:
@@ -326,7 +334,7 @@ class SpokenToolCallGuard:
             return True
         bare = self._bare_call.fullmatch(text)
         if bare and bare[1] in self._schemas:
-            if self._at_boundary:
+            if self._effective_boundary:
                 self._record(
                     bare[1], self._arguments(bare[1], bare[2]) if bare[2] else {}
                 )
@@ -579,7 +587,7 @@ class SpokenToolCallGuard:
 
             namespace = self._namespace.match(text)
             tool = namespace or self._bare_tool.match(text)
-            if tool and (namespace or self._at_boundary):
+            if tool and (namespace or self._effective_boundary):
                 suffix = text[tool.end() :]
                 stripped = suffix.lstrip()
                 if not stripped and not final:

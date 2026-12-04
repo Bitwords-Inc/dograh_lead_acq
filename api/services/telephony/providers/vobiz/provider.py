@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from urllib.parse import quote, urlparse, urlunparse
 
 import aiohttp
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from loguru import logger
 
 from api.enums import TelephonyCallStatus, WorkflowRunMode
@@ -745,7 +745,7 @@ class VobizProvider(TelephonyProvider):
         return Response(content=vobiz_xml, media_type="application/xml")
 
     @staticmethod
-    def generate_error_response(error_type: str, message: str) -> tuple:
+    def generate_error_response(error_type: str, message: str) -> Response:
         """
         Generate a Vobiz-specific error response.
         """

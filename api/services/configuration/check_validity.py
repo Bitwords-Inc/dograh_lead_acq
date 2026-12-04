@@ -4,6 +4,7 @@ import httpx
 import openai
 from deepgram import DeepgramClient
 from groq import Groq
+from loguru import logger
 
 # try:
 #     from pyneuphonic import Neuphonic
@@ -386,6 +387,27 @@ class UserConfigurationValidator:
         return True
 
     def _check_google_api_key(self, model: str, api_key: str) -> bool:
+        if not api_key or not api_key.strip():
+            raise ValueError("Invalid Google API key")
+        try:
+            response = httpx.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                headers={"x-goog-api-key": api_key},
+                params={"pageSize": 1},
+                timeout=10.0,
+            )
+        except httpx.RequestError as exc:
+            logger.warning(f"Failed to validate Google API key: {type(exc).__name__}")
+            raise ValueError(
+                f"Failed to validate Google API key: {type(exc).__name__}"
+            ) from exc
+        if response.status_code in (400, 401, 403):
+            raise ValueError("Invalid Google API key")
+        if response.status_code >= 500:
+            logger.warning(
+                "Google key validation temporarily unavailable (status={})",
+                response.status_code,
+            )
         return True
 
     def _check_azure_api_key(self, model: str, api_key: str) -> bool:

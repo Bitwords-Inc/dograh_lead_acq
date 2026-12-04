@@ -476,3 +476,25 @@ def test_comparisons_do_not_buffer_or_discard_ordinary_speech():
     assert guard.feed(text) == text
     assert guard.finish() == ""
     assert not guard.calls
+
+
+@pytest.mark.parametrize("spoken_output", [True, False])
+def test_held_label_preserves_boundary_for_following_bare_tool_call(spoken_output):
+    assert parse(["Action: ", "end_call{}"], spoken_output=spoken_output) == (
+        "",
+        [("end_call", {})],
+    )
+    assert parse(
+        ["Action: <think>x</think>", "end_call{}"],
+        spoken_output=spoken_output,
+    ) == ("", [("end_call", {})])
+    assert parse(
+        ["Action: ", "<think>x</think>", "end_call."],
+        spoken_output=spoken_output,
+    ) == ("", [("end_call", {})])
+    hangup_tools = {"hangup": {"type": "object", "properties": {}, "required": []}}
+    assert parse(
+        ["Action: <think>x</think>", "hangup{}"],
+        tools=hangup_tools,
+        spoken_output=spoken_output,
+    ) == ("", [("hangup", {})])

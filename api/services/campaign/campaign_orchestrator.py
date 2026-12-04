@@ -36,6 +36,9 @@ from api.services.campaign.campaign_event_protocol import (
 from api.services.campaign.campaign_event_publisher import CampaignEventPublisher
 from api.services.campaign.campaign_retry import schedule_campaign_retry
 from api.services.campaign.circuit_breaker import circuit_breaker
+from api.services.lead_pipeline import (  # Lead Pipeline module
+    hooks as lead_pipeline_hooks,
+)
 from api.tasks.arq import enqueue_job
 from api.tasks.function_names import FunctionNames
 
@@ -540,6 +543,8 @@ class CampaignOrchestrator:
                 return
 
             logger.info(f"campaign_id: {campaign_id} - Campaign marked as completed")
+
+            await lead_pipeline_hooks.on_campaign_completed(campaign)
 
             # Calculate duration if started_at is available
             duration = None

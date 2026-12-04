@@ -605,10 +605,21 @@ export default function CampaignDetailPage() {
                             </div>
                             <div>
                                 <dt className="text-sm font-medium">
-                                    {campaign.source_type === 'csv' ? 'Source File' : 'Source Sheet'}
+                                    {campaign.source_type === 'csv'
+                                        ? 'Source File'
+                                        : campaign.source_type === 'lead-batch'
+                                            ? 'Lead Pipeline Batch'
+                                            : 'Source Sheet'}
                                 </dt>
                                 <dd className="mt-1">
-                                    {campaign.source_type === 'csv' ? (
+                                    {campaign.source_type === 'lead-batch' ? (
+                                        <button
+                                            onClick={() => router.push(`/lead-pipeline?batch=${campaign.source_id.split(':')[0]}`)}
+                                            className="text-blue-600 hover:text-blue-800 hover:underline text-sm"
+                                        >
+                                            Batch #{campaign.source_id.split(':')[0]}
+                                        </button>
+                                    ) : campaign.source_type === 'csv' ? (
                                         <button
                                             onClick={handleDownloadCsv}
                                             className="text-blue-600 hover:text-blue-800 hover:underline text-sm break-all"

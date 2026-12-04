@@ -63,6 +63,11 @@ REDIS_SETTINGS = RedisSettings(
 )
 
 from api.services.campaign.campaign_call_dispatcher import CampaignCallDispatcher
+from api.services.lead_pipeline.tasks import (  # Lead Pipeline module
+    process_lead_batch,
+    pull_lead_batch,
+    sweep_lead_pipeline,
+)
 from api.services.pipecat.tracing_config import (
     handle_langfuse_sync,
     load_all_org_langfuse_credentials,
@@ -137,6 +142,11 @@ class WorkerSettings:
         deliver_webhook,
         complete_inactive_text_chat_session,
         finalize_completed_text_chat,
+        # Gemini scoring of a large batch takes minutes; the job holds a
+        # renewed DB lease and resumes where it stopped if it is cut off.
+        func(process_lead_batch, timeout=1800),
+        # Includes the streamer request (up to its own timeout) and processing.
+        func(pull_lead_batch, timeout=2400),
     ]
     cron_jobs = [
         cron(sweep_builder_runs, minute=set(range(60)), second=45, run_at_startup=True),
@@ -160,6 +170,14 @@ class WorkerSettings:
             sweep_inactive_text_chat_sessions,
             minute=set(range(0, 60, TEXT_CHAT_INACTIVITY_SWEEP_INTERVAL_MINUTES)),
             second=30,
+            run_at_startup=True,
+        ),
+        # Lead Pipeline safety net: resume lost batch jobs, settle calls whose
+        # completion hook was missed.
+        cron(
+            sweep_lead_pipeline,
+            minute=set(range(60)),
+            second=20,
             run_at_startup=True,
         ),
     ]

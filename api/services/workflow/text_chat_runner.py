@@ -818,14 +818,20 @@ async def execute_text_chat_pending_turn(
         additional_span_attributes=trace_span_attributes,
     )
 
+    terminal_error: ErrorFrame | None = None
+
     @task.event_handler("on_pipeline_error")
     async def on_pipeline_error(_task, frame):
+        nonlocal terminal_error
         # Voice calls classify errors in RealtimeFeedbackObserver, which text
         # chat does not attach. Without this, a provider rejecting the
         # customer's own key shows up only as the worker's untagged
         # "can no longer do its job".
         if isinstance(frame, ErrorFrame):
-            log_failure(classify_error_frame(frame), fatal=is_terminal_error(frame))
+            fatal = is_terminal_error(frame)
+            log_failure(classify_error_frame(frame), fatal=fatal)
+            if fatal and terminal_error is None:
+                terminal_error = frame
 
     runner_task = asyncio.create_task(run_pipeline_worker(task))
 
@@ -912,6 +918,9 @@ async def execute_text_chat_pending_turn(
         finally:
             await engine.close_mcp_sessions()
             await engine.cleanup()
+
+    if terminal_error is not None and not engine.is_call_disposed():
+        raise RuntimeError(terminal_error.error or "Text chat pipeline failed")
 
     gathered_context = await engine.get_gathered_context()
     assistant_text = (

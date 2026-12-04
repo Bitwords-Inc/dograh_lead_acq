@@ -253,8 +253,6 @@ function GeneralSection({
     const [ambientNoiseConfig, setAmbientNoiseConfig] = useState<AmbientNoiseConfiguration>(
         workflowConfigurations.ambient_noise_configuration,
     );
-    const [maxCallDuration, setMaxCallDuration] = useState(workflowConfigurations.max_call_duration);
-    const [maxUserIdleTimeout, setMaxUserIdleTimeout] = useState(workflowConfigurations.max_user_idle_timeout);
     const [smartTurnStopSecs, setSmartTurnStopSecs] = useState(workflowConfigurations.smart_turn_stop_secs);
     const [turnStartStrategy, setTurnStartStrategy] = useState<TurnStartStrategy>(
         workflowConfigurations.turn_start_strategy,
@@ -315,8 +313,6 @@ function GeneralSection({
         return (
             name !== workflowName ||
             JSON.stringify(ambientNoiseConfig) !== JSON.stringify(initAmbient) ||
-            maxCallDuration !== workflowConfigurations.max_call_duration ||
-            maxUserIdleTimeout !== workflowConfigurations.max_user_idle_timeout ||
             smartTurnStopSecs !== workflowConfigurations.smart_turn_stop_secs ||
             turnStartStrategy !== workflowConfigurations.turn_start_strategy ||
             turnStartMinWords !== workflowConfigurations.turn_start_min_words ||
@@ -332,7 +328,7 @@ function GeneralSection({
             JSON.stringify(externalPbxLeadHeaders) !==
             JSON.stringify(workflowConfigurations.external_pbx_lead_headers)
         );
-    }, [name, workflowName, ambientNoiseConfig, maxCallDuration, maxUserIdleTimeout, smartTurnStopSecs, turnStartStrategy, turnStartMinWords, turnStopStrategy, contextCompactionEnabled, ttsCacheEnabled, normalizedCallDispositions, includeTranscriptEndTimestamps, externalPbxFieldMappings, externalPbxLeadHeaders, workflowConfigurations]);
+    }, [name, workflowName, ambientNoiseConfig, smartTurnStopSecs, turnStartStrategy, turnStartMinWords, turnStopStrategy, contextCompactionEnabled, ttsCacheEnabled, normalizedCallDispositions, includeTranscriptEndTimestamps, externalPbxFieldMappings, externalPbxLeadHeaders, workflowConfigurations]);
 
     useUnsavedChanges("general", isDirty);
 
@@ -398,28 +394,26 @@ function GeneralSection({
         setIsSaving(true);
         const callDispositionRowsAtSave = callDispositionRows;
         try {
-            await onSave(
-                {
-                    ...workflowConfigurations,
-                    ambient_noise_configuration: ambientNoiseConfig,
-                    max_call_duration: maxCallDuration,
-                    max_user_idle_timeout: maxUserIdleTimeout,
-                    smart_turn_stop_secs: smartTurnStopSecs,
-                    turn_start_strategy: turnStartStrategy,
-                    turn_start_min_words: turnStartMinWords,
-                    turn_stop_strategy: turnStopStrategy,
-                    context_compaction_enabled: contextCompactionEnabled,
-                    tts_cache_enabled: ttsCacheEnabled,
-                    call_dispositions: normalizedCallDispositions,
-                    transcript_configuration: {
-                        ...(workflowConfigurations.transcript_configuration ?? {}),
-                        include_end_timestamps: includeTranscriptEndTimestamps,
-                    },
-                    external_pbx_field_mappings: externalPbxFieldMappings,
-                    external_pbx_lead_headers: externalPbxLeadHeaders.map((field) => field.trim()),
+            const payload: WorkflowConfigurations = {
+                ...workflowConfigurations,
+                ambient_noise_configuration: ambientNoiseConfig,
+                smart_turn_stop_secs: smartTurnStopSecs,
+                turn_start_strategy: turnStartStrategy,
+                turn_start_min_words: turnStartMinWords,
+                turn_stop_strategy: turnStopStrategy,
+                context_compaction_enabled: contextCompactionEnabled,
+                tts_cache_enabled: ttsCacheEnabled,
+                call_dispositions: normalizedCallDispositions,
+                transcript_configuration: {
+                    ...(workflowConfigurations.transcript_configuration ?? {}),
+                    include_end_timestamps: includeTranscriptEndTimestamps,
                 },
-                name,
-            );
+                external_pbx_field_mappings: externalPbxFieldMappings,
+                external_pbx_lead_headers: externalPbxLeadHeaders.map((field) => field.trim()),
+            };
+            delete payload.max_call_duration;
+            delete payload.max_user_idle_timeout;
+            await onSave(payload, name);
             setCallDispositionRows((current) => (
                 current === callDispositionRowsAtSave
                     ? current.map((row, index) => ({
@@ -782,40 +776,8 @@ function GeneralSection({
                     <div>
                         <h3 className="text-sm font-medium">Call Management</h3>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                            Configure call duration limits and idle timeout settings.
+                            Calls end after 15 minutes, or after 3 minutes without the caller speaking.
                         </p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="max_call_duration" className="text-xs">Max Call Duration (seconds)</Label>
-                            <Input
-                                id="max_call_duration"
-                                type="number"
-                                min="1"
-                                value={maxCallDuration}
-                                onChange={(e) => {
-                                    const value = parseInt(e.target.value);
-                                    if (!isNaN(value) && value > 0) setMaxCallDuration(value);
-                                }}
-                            />
-                            <p className="text-xs text-muted-foreground">Default: 600 (10 minutes)</p>
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="max_user_idle_timeout" className="text-xs">
-                                Max User Idle Timeout (seconds)
-                            </Label>
-                            <Input
-                                id="max_user_idle_timeout"
-                                type="number"
-                                min="1"
-                                value={maxUserIdleTimeout}
-                                onChange={(e) => {
-                                    const value = parseInt(e.target.value);
-                                    if (!isNaN(value) && value > 0) setMaxUserIdleTimeout(value);
-                                }}
-                            />
-                            <p className="text-xs text-muted-foreground">Default: 10 seconds</p>
-                        </div>
                     </div>
                 </div>
 
@@ -1167,6 +1129,24 @@ function DictionarySection({
 // Section: Voicemail & Screening
 // ---------------------------------------------------------------------------
 
+const VOICEMAIL_CONNECTION_EXTRA_KEYS = [
+    "endpoint",
+    "base_url",
+    "project_id",
+    "location",
+    "credentials",
+    "aws_access_key",
+    "aws_secret_key",
+    "aws_region",
+    "bill_to",
+] as const;
+
+function readVoicemailExtraFields(config: VoicemailDetectionConfiguration): Record<string, string> {
+    return Object.fromEntries(
+        VOICEMAIL_CONNECTION_EXTRA_KEYS.map((key) => [key, config[key] || ""]),
+    );
+}
+
 function VoicemailSection({
     workflowConfigurations,
     defaultAnswerClassifierPrompt,
@@ -1188,6 +1168,9 @@ function VoicemailSection({
     const [provider, setProvider] = useState(getConfig().provider || "openai");
     const [model, setModel] = useState(getConfig().model || "gpt-4.1");
     const [apiKey, setApiKey] = useState(getConfig().api_key || "");
+    const [extraFields, setExtraFields] = useState<Record<string, string>>(() =>
+        readVoicemailExtraFields(getConfig()),
+    );
     const savedPrompt = getConfig().system_prompt;
     const [systemPrompt, setSystemPrompt] = useState(savedPrompt || "");
     const [promptEdited, setPromptEdited] = useState(false);
@@ -1207,26 +1190,36 @@ function VoicemailSection({
             ...DEFAULT_VOICEMAIL_DETECTION_CONFIGURATION,
             ...workflowConfigurations.voicemail_detection,
         };
+        const initExtra = readVoicemailExtraFields(init);
         return (
             enabled !== init.enabled ||
             useWorkflowLlm !== init.use_workflow_llm ||
             provider !== (init.provider || "openai") ||
             model !== (init.model || "gpt-4.1") ||
             apiKey !== (init.api_key || "") ||
+            VOICEMAIL_CONNECTION_EXTRA_KEYS.some((key) => (extraFields[key] || "") !== initExtra[key]) ||
             // Showing the built-in text is not a change; editing it is. Match the
             // prefill's truthiness test, or a stored "" reads as dirty on load.
             systemPrompt !== (init.system_prompt || defaultAnswerClassifierPrompt) ||
             JSON.stringify(answerSettings) !== JSON.stringify(readAnswerSupervisorSettings(init))
         );
-    }, [enabled, useWorkflowLlm, provider, model, apiKey, systemPrompt, defaultAnswerClassifierPrompt, answerSettings, workflowConfigurations]);
+    }, [enabled, useWorkflowLlm, provider, model, apiKey, extraFields, systemPrompt, defaultAnswerClassifierPrompt, answerSettings, workflowConfigurations]);
 
     useUnsavedChanges("voicemail", isDirty);
 
     const handleSave = async () => {
         setIsSaving(true);
         try {
+            const extraPayload = Object.fromEntries(
+                VOICEMAIL_CONNECTION_EXTRA_KEYS.map((key) => [
+                    key,
+                    useWorkflowLlm ? undefined : extraFields[key]?.trim() || undefined,
+                ]),
+            );
             const voicemailConfig: VoicemailDetectionConfiguration = {
+                ...workflowConfigurations.voicemail_detection,
                 ...answerSettings,
+                ...extraPayload,
                 enabled,
                 use_workflow_llm: useWorkflowLlm,
                 provider: useWorkflowLlm ? undefined : provider,
@@ -1301,6 +1294,8 @@ function VoicemailSection({
                                         onModelChange={setModel}
                                         apiKey={apiKey}
                                         onApiKeyChange={setApiKey}
+                                        extraFields={extraFields}
+                                        onExtraFieldsChange={setExtraFields}
                                     />
                                 )}
 

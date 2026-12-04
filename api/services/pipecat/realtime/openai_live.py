@@ -31,7 +31,10 @@ from pipecat.services.openai.live.llm import (
     OpenAILiveLLMService,
     _chunk_text,
 )
-from pipecat.services.openai.responses.llm import OpenAIResponsesLLMService
+from pipecat.services.openai.responses.llm import (
+    OpenAIResponsesLLMService,
+    OpenAIResponsesReasoningConfig,
+)
 from pipecat.utils.types import NOT_GIVEN, is_given
 
 VOICE_INSTRUCTIONS = """You are the spoken interface of a workflow assistant.
@@ -95,11 +98,20 @@ class DograhOpenAILiveLLMService(
         )
 
     def __init__(self, *, backend_model: str, settings=None, **kwargs):
+        from api.services.configuration.temperature import is_openai_reasoning_model
+        from api.services.pipecat.service_factory import _gpt5_reasoning_effort
+
         settings = settings or self.Settings()
+        backend_kwargs = {"model": backend_model}
+        # Only reasoning models take a reasoning config; gpt-4.1 etc. reject it.
+        if backend_model and is_openai_reasoning_model(backend_model):
+            backend_kwargs["reasoning"] = OpenAIResponsesReasoningConfig(
+                effort=_gpt5_reasoning_effort(backend_model)
+            )
         super().__init__(
             settings=replace(settings, system_instruction=VOICE_INSTRUCTIONS),
             delegation=self.ResponsesDelegation(
-                settings=OpenAIResponsesLLMService.Settings(model=backend_model)
+                settings=OpenAIResponsesLLMService.Settings(**backend_kwargs)
             ),
             **kwargs,
         )

@@ -123,18 +123,31 @@ async def build_prompt_preview(
     available = provider in {"google", "google_vertex"}
     minimum = None
     if available:
+        base_model = (model or "").rsplit("/", 1)[-1].lower()
+        if base_model.startswith("models/"):
+            base_model = base_model[len("models/") :]
+        major = None
+        minor = 0
+        if base_model.startswith("gemini-"):
+            version_head = base_model[len("gemini-") :].split("-", 1)[0]
+            version_parts = version_head.split(".")
+            if version_parts[0].isdigit():
+                major = int(version_parts[0])
+                if len(version_parts) > 1 and version_parts[1].isdigit():
+                    minor = int(version_parts[1])
+        is_gemini_3_plus = major is not None and major >= 3
+        is_gemini_2_5_pro = major == 2 and minor >= 5 and "pro" in base_model
         minimum = (
             4096
-            if model
-            and (model.startswith("gemini-3") or model.startswith("gemini-2.5-pro"))
+            if is_gemini_3_plus or is_gemini_2_5_pro
             else (2048 if provider == "google_vertex" else 1024)
         )
         notices.append(
             "Explicit caches store your static instructions and tool schemas with your Google connection for up to one hour after their last refresh. Storage is billed by Google."
         )
-        if model and model.startswith("gemini-3-flash"):
+        if is_gemini_3_plus and "flash" in base_model:
             notices.append(
-                "Gemini 3 Flash's documented implicit-cache threshold is 6,144 tokens; explicit-cache eligibility is shown separately."
+                "Gemini 3+ Flash's documented implicit-cache threshold is 6,144 tokens; explicit-cache eligibility is shown separately."
             )
     elif provider == "openai":
         minimum = 1024

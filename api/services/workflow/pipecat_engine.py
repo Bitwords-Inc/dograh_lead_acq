@@ -1980,9 +1980,14 @@ class PipecatEngine:
         await self._answer_user_aggregator.broadcast_interruption()
         return await self.drain_call_pipeline()
 
-    async def _on_user_idle(self, attempt: int) -> None:
+    async def _on_user_idle(
+        self, attempt: int, *, after_greeting: bool = False
+    ) -> None:
         await engine_callbacks.handle_user_idle(
-            self, self.call_monitor.user_aggregator, attempt
+            self,
+            self.call_monitor.user_aggregator,
+            attempt,
+            after_greeting=after_greeting,
         )
 
     def create_max_duration_callback(self):

@@ -6,6 +6,7 @@ from api.db.embed_token_client import EmbedTokenClient
 from api.db.folder_client import FolderClient
 from api.db.integration_client import IntegrationClient
 from api.db.knowledge_base_client import KnowledgeBaseClient
+from api.db.lead_pipeline import LeadPipelineClient  # Lead Pipeline module
 from api.db.model_connection_client import ModelConnectionClient
 from api.db.organization_client import OrganizationClient
 from api.db.organization_configuration_client import OrganizationConfigurationClient
@@ -55,6 +56,7 @@ class DBClient(
     TelephonyPhoneNumberClient,
     TelephonyTrunkClient,
     FolderClient,
+    LeadPipelineClient,
 ):
     """
     Unified database client that combines all specialized database operations.
@@ -79,4 +81,5 @@ class DBClient(
     - ToolClient: handles tool operations for reusable HTTP API tools
     - KnowledgeBaseClient: handles knowledge base document and vector search operations
     - FolderClient: handles folder operations for grouping workflows (agents)
+    - LeadPipelineClient: handles lead pipeline services, batches and lead items
     """

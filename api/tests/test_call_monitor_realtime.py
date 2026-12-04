@@ -64,7 +64,7 @@ async def test_gemini_transcript_sync_does_not_request_another_response(
     drained = asyncio.Event()
     synced = asyncio.Event()
 
-    async def on_idle(_attempt):
+    async def on_idle(_attempt, *, after_greeting=False):
         idle.set()
         monitor.cancel()  # Observe the decision without requesting a reminder.
 

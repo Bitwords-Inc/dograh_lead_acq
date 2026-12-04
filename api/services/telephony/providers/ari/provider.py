@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 import aiohttp
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from loguru import logger
 from pipecat.utils.enums import EndTaskReason
 
@@ -369,7 +369,7 @@ class ARIProvider(TelephonyProvider):
         return Response(content="", status_code=204)
 
     @staticmethod
-    def generate_error_response(error_type: str, message: str) -> tuple:
+    def generate_error_response(error_type: str, message: str) -> Response:
         """Generate a generic JSON error response."""
         from fastapi import Response
 

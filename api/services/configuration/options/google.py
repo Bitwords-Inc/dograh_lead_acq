@@ -14,10 +14,12 @@ GOOGLE_VERTEX_DEFAULT_LOCATION = "global"
 GOOGLE_VERTEX_LOCATIONS = (GOOGLE_VERTEX_DEFAULT_LOCATION, "eu", "us")
 
 GOOGLE_MODELS = (
+    "gemini-3.8-flash",
     "gemini-3.5-flash",
     "gemini-3.5-flash-lite",
 )
 GOOGLE_VERTEX_MODELS = (
+    "gemini-3.8-flash",
     "gemini-3.1-flash-lite",
     "gemini-3.5-flash",
     "gemini-3.5-flash-lite",
@@ -61,7 +63,10 @@ GOOGLE_REALTIME_LANGUAGES = (
 GOOGLE_VERTEX_REALTIME_DEFAULT_LOCATION = "us-central1"
 GOOGLE_VERTEX_REALTIME_LOCATIONS = (GOOGLE_VERTEX_REALTIME_DEFAULT_LOCATION, "eu", "us")
 
-GOOGLE_VERTEX_REALTIME_MODELS = ("google/gemini-3.8-live",)
+GOOGLE_VERTEX_REALTIME_MODELS = (
+    "google/gemini-3.8-live",
+    "google/gemini-live-2.5-flash-native-audio",
+)
 GOOGLE_VERTEX_REALTIME_VOICES = GOOGLE_REALTIME_VOICES
 GOOGLE_VERTEX_REALTIME_LANGUAGES = GOOGLE_REALTIME_LANGUAGES
 

@@ -41,3 +41,9 @@ cryptography<51
 langchain-core==1.6.6
 langgraph==1.2.14
 langgraph-checkpoint==4.2.0
+
+# Lead Pipeline (ported dograh_caller): phone checks, spreadsheet import/export,
+# services.yaml import. Gemini scoring uses google-genai from pipecat[google].
+phonenumbers==9.0.40
+openpyxl==3.1.5
+PyYAML==6.0.3

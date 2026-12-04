@@ -36,6 +36,9 @@ from api.routes.workflow_embed import router as workflow_embed_router
 from api.routes.workflow_recording import router as workflow_recording_router
 from api.routes.workflow_text_chat import router as workflow_text_chat_router
 from api.services.integrations import all_routers
+from api.services.lead_pipeline.routes import (  # Lead Pipeline module
+    router as lead_pipeline_router,
+)
 
 router = APIRouter(
     tags=["main"],
@@ -49,6 +52,7 @@ router.include_router(workflow_router)
 router.include_router(workflow_text_chat_router)
 router.include_router(user_router)
 router.include_router(campaign_router)
+router.include_router(lead_pipeline_router)
 router.include_router(credentials_router)
 router.include_router(tool_router)
 router.include_router(organization_router)

@@ -3,13 +3,15 @@ Cloudonix implementation of the TelephonyProvider interface.
 """
 
 import asyncio
+import hmac
 import json
+import os
 import re
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from urllib.parse import quote
 
 import aiohttp
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from loguru import logger
 
 from api.db import db_client
@@ -984,7 +986,7 @@ class CloudonixProvider(TelephonyProvider):
             return False
 
         # Compare the API keys
-        is_valid = api_key == self.bearer_token
+        is_valid = hmac.compare_digest(api_key or "", self.bearer_token or "")
 
         if is_valid:
             logger.info(
@@ -1004,7 +1006,13 @@ class CloudonixProvider(TelephonyProvider):
                 f"application={self.application_name})"
             )
 
-        return True  # TODO: update this post clarification from cloudonix
+        if os.getenv("CLOUDONIX_ENFORCE_INBOUND_SIGNATURE", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        ):
+            return is_valid
+        return True  # TODO: update default once Cloudonix clarification completes
 
     async def configure_inbound(
         self, address: str, webhook_url: Optional[str]
@@ -1345,7 +1353,7 @@ class CloudonixProvider(TelephonyProvider):
         return Response(content=twiml_content, media_type="application/xml")
 
     @staticmethod
-    def generate_error_response(error_type: str, message: str) -> tuple:
+    def generate_error_response(error_type: str, message: str) -> Response:
         """
         Generate a Cloudonix-specific error response.
 
@@ -1380,7 +1388,7 @@ class CloudonixProvider(TelephonyProvider):
     <Hangup/>
 </Response>"""
 
-        return Response(content=twiml, media_type="application/xml"), "application/xml"
+        return Response(content=twiml, media_type="application/xml")
 
     # ======== CALL TRANSFER METHODS ========
     @staticmethod

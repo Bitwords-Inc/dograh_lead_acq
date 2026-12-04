@@ -89,9 +89,26 @@ class OpenAIEmbeddingService(BaseEmbeddingService):
         """Extra kwargs merged into every embeddings.create() call.
 
         Override hook for subclasses (e.g. DograhEmbeddingService injects the MPS
-        billing protocol here). The base service adds nothing.
+        billing protocol here). For OpenAI ``text-embedding-3-*`` models (e.g.
+        ``text-embedding-3-large``), pin ``dimensions=1536`` to match pgvector.
         """
+        base_model = (self.model_id or "").rsplit("/", 1)[-1]
+        if (
+            base_model.startswith("text-embedding-3-")
+            and base_model != DEFAULT_MODEL_ID
+        ):
+            return {"dimensions": EMBEDDING_DIMENSION}
         return {}
+
+    def _validate_embedding_dimensions(self, embeddings: List[List[float]]) -> None:
+        for embedding in embeddings:
+            if len(embedding) != EMBEDDING_DIMENSION:
+                raise ValueError(
+                    "Embedding model "
+                    f"{self.model_id!r} returned {len(embedding)} dimensions; "
+                    "Dograh knowledge base storage currently supports "
+                    f"{EMBEDDING_DIMENSION}-dimensional embeddings."
+                )
 
     async def embed_texts(self, texts: List[str]) -> List[List[float]]:
         """Embed a batch of texts using OpenAI API.
@@ -107,7 +124,10 @@ class OpenAIEmbeddingService(BaseEmbeddingService):
                 model=self.model_id,
                 **self._request_kwargs(),
             )
-            return [item.embedding for item in response.data]
+            embeddings = [item.embedding for item in response.data]
+            if type(self) is OpenAIEmbeddingService:
+                self._validate_embedding_dimensions(embeddings)
+            return embeddings
         except Exception as e:
             logger.error(f"Error generating OpenAI embeddings: {e}")
             raise
@@ -137,6 +157,7 @@ class OpenAIEmbeddingService(BaseEmbeddingService):
         self._ensure_api_key_configured()
 
         query_embedding = await self.embed_query(query)
+        self._validate_embedding_dimensions([query_embedding])
 
         return await self.db.search_similar_chunks(
             query_embedding=query_embedding,

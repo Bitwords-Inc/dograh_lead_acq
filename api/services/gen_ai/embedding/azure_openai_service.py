@@ -81,6 +81,15 @@ class AzureOpenAIEmbeddingService(BaseEmbeddingService):
         if not self._configured or self.client is None:
             raise AzureEmbeddingAPIKeyNotConfiguredError()
 
+    def _request_kwargs(self) -> Dict[str, Any]:
+        base_model = (self.model_id or "").rsplit("/", 1)[-1].lower()
+        if (
+            base_model.startswith("text-embedding-3-")
+            and base_model != "text-embedding-3-small"
+        ):
+            return {"dimensions": EMBEDDING_DIMENSION}
+        return {}
+
     async def embed_texts(self, texts: List[str]) -> List[List[float]]:
         """Embed a batch of texts using Azure OpenAI API."""
         self._ensure_configured()
@@ -88,6 +97,7 @@ class AzureOpenAIEmbeddingService(BaseEmbeddingService):
             response = await self.client.embeddings.create(
                 input=texts,
                 model=self.model_id,
+                **self._request_kwargs(),
             )
             embeddings = [item.embedding for item in response.data]
             self._validate_embedding_dimensions(embeddings)

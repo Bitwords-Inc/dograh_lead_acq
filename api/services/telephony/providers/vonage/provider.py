@@ -770,20 +770,31 @@ class VonageProvider(TelephonyProvider):
         )
 
     @staticmethod
-    def generate_error_response(error_type: str, message: str) -> tuple:
+    def generate_error_response(error_type: str, message: str) -> Response:
         """
         Generate a Vonage-specific error response.
         """
-        from fastapi import Response
-
         error_ncco = [
             {
                 "action": "talk",
                 "text": f"Sorry, there was an error processing your call. {message}",
             },
-            {"action": "hangup"},
         ]
 
+        return Response(content=json.dumps(error_ncco), media_type="application/json")
+
+    @staticmethod
+    def generate_validation_error_response(error_type) -> Response:
+        """Generate a Vonage NCCO error response for inbound validation failures."""
+        from api.errors.telephony_errors import TELEPHONY_ERROR_MESSAGES, TelephonyError
+
+        message = TELEPHONY_ERROR_MESSAGES.get(
+            error_type, TELEPHONY_ERROR_MESSAGES[TelephonyError.GENERAL_AUTH_FAILED]
+        )
+        # NCCO has no hangup action: the call ends when the last action finishes.
+        error_ncco = [
+            {"action": "talk", "text": message},
+        ]
         return Response(content=json.dumps(error_ncco), media_type="application/json")
 
     # ======== CALL TRANSFER METHODS ========

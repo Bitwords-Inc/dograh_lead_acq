@@ -8,7 +8,7 @@ import re
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import aiohttp
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from loguru import logger
 from twilio.request_validator import RequestValidator
 
@@ -575,7 +575,7 @@ class TwilioProvider(TelephonyProvider):
         return Response(content=twiml_content, media_type="application/xml")
 
     @staticmethod
-    def generate_error_response(error_type: str, message: str) -> tuple:
+    def generate_error_response(error_type: str, message: str) -> Response:
         """
         Generate a Twilio-specific error response.
         """

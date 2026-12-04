@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 from api.errors.mps import MPSUnavailableError
@@ -104,3 +105,31 @@ async def test_mps_outage_is_not_reported_as_invalid_customer_key(monkeypatch):
             organization_id=42,
             created_by="provider-123",
         )
+
+
+def test_google_api_key_validation_handles_request_error_401_and_500(monkeypatch):
+    validator = UserConfigurationValidator()
+
+    def raise_request_error(*args, **kwargs):
+        raise httpx.ConnectTimeout("timed out")
+
+    monkeypatch.setattr(check_validity.httpx, "get", raise_request_error)
+    with pytest.raises(
+        ValueError, match="Failed to validate Google API key: ConnectTimeout"
+    ):
+        validator._check_google_api_key("google", "test-key")
+
+    monkeypatch.setattr(
+        check_validity.httpx,
+        "get",
+        lambda *args, **kwargs: SimpleNamespace(status_code=401),
+    )
+    with pytest.raises(ValueError, match="Invalid Google API key"):
+        validator._check_google_api_key("google", "test-key")
+
+    monkeypatch.setattr(
+        check_validity.httpx,
+        "get",
+        lambda *args, **kwargs: SimpleNamespace(status_code=500),
+    )
+    assert validator._check_google_api_key("google", "test-key") is True

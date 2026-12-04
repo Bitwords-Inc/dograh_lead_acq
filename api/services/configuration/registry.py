@@ -1,4 +1,5 @@
 import random
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -79,6 +80,8 @@ from api.services.configuration.options.google import (
     GOOGLE_VERTEX_MODELS,
 )
 from api.services.configuration.temperature import (
+    is_openai_live_model,
+    normalize_model_name,
     resolve_temperature,
     temperature_field,
 )
@@ -156,6 +159,11 @@ class Provider:
         return ConfigDict(title=self.title, json_schema_extra=extra)
 
 
+def _is_model_id_field(name: str) -> bool:
+    """`model`, and fields such as `backend_model` that also hold a model id."""
+    return name == "model" or name.endswith("_model")
+
+
 class BaseServiceConfiguration(BaseModel):
     provider_definition: ClassVar[Provider]
     provider: Literal[
@@ -214,6 +222,32 @@ class BaseServiceConfiguration(BaseModel):
                 return random.choice(value)
             return value
         return super().__getattribute__(name)
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema, handler):
+        """Let every free-text model field accept models newer than our list.
+
+        Providers ship new models faster than this file is updated. A model
+        field whose schema lists ``examples`` without ``allow_custom_input``
+        is shown in the UI as a closed dropdown, so a model released after the
+        list was written cannot be chosen at all. Model ids are plain strings
+        on the server, so the UI should always allow typing one. Fields that
+        are a fixed set on purpose (an ``enum``, e.g. Deepgram's voice family,
+        which selects an API endpoint) are left alone.
+        """
+        schema = handler(core_schema)
+        target = handler.resolve_ref_schema(schema)
+        for name, prop in (target.get("properties") or {}).items():
+            if not _is_model_id_field(name) or not isinstance(prop, dict):
+                continue
+            if "enum" in prop or "const" in prop:
+                continue
+            if prop.get("type") == "string" or any(
+                isinstance(option, dict) and option.get("type") == "string"
+                for option in prop.get("anyOf", [])
+            ):
+                prop["allow_custom_input"] = True
+        return schema
 
     def get_all_api_keys(self) -> list[str]:
         """Get all API keys as a list (bypasses random selection)."""
@@ -504,11 +538,15 @@ AWS_NOVA_SONIC_PROVIDER = Provider(
 )
 
 OPENAI_MODELS = [
-    "gpt-4.1",
-    "gpt-4.1-mini",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6-luna",
+    "gpt-6.1-terra",
     "gpt-5",
     "gpt-5-mini",
     "gpt-5-nano",
+    "gpt-4.1",
+    "gpt-4.1-mini",
 ]
 
 ATLASCLOUD_API_BASE_URL = "https://api.atlascloud.ai/v1"
@@ -833,6 +871,7 @@ class SarvamLLMConfiguration(BaseChatLLMConfiguration):
 
 
 OPENAI_REALTIME_MODELS = [
+    "gpt-live-1.1",
     "gpt-live-1",
     "gpt-realtime-2.1",
     "gpt-realtime-2.1-mini",
@@ -946,7 +985,7 @@ class OpenAIRealtimeLLMConfiguration(BaseLLMConfiguration):
     def default_live_voice(cls, data):
         if (
             isinstance(data, dict)
-            and data.get("model") == "gpt-live-1"
+            and is_openai_live_model(data.get("model") or "")
             and not data.get("voice")
         ):
             return {**data, "voice": "marin"}
@@ -1432,19 +1471,47 @@ class MurfTTSConfiguration(BaseTTSConfiguration):
     )
 
 
-ELEVENLABS_DIALOGUE_TTS_MODEL_PATTERN = r"^eleven_v[34]"
+ELEVENLABS_DIALOGUE_TTS_MODEL_PATTERN = r"^eleven_v(?:[3-9]|[1-9]\d)"
+_ELEVENLABS_STREAM_TTS_MODELS = frozenset(
+    {
+        "eleven_flash_v2_5",
+        "eleven_turbo_v2_5",
+        "eleven_turbo_v2",
+        "eleven_multilingual_v2",
+        "eleven_monolingual_v1",
+        "eleven_english_sts_v2",
+        "eleven_multilingual_sts_v2",
+    }
+)
 ELEVENLABS_DIALOGUE_TTS_MODELS = [
-    "eleven_v3",
-    "eleven_v3_conversational",
-    "eleven_v4",
     "eleven_v4_turbo",
+    "eleven_v4",
+    "eleven_v3_conversational",
+    "eleven_v3",
 ]
+_ELEVENLABS_DIALOGUE_TTS_MODELS_SET = frozenset(ELEVENLABS_DIALOGUE_TTS_MODELS)
 ELEVENLABS_TTS_MODELS = [
+    "eleven_v4_turbo",
+    "eleven_v4",
     "eleven_flash_v2_5",
-    "eleven_turbo_v2_5",
+    "eleven_v3_conversational",
+    "eleven_v3",
     "eleven_multilingual_v2",
-    *ELEVENLABS_DIALOGUE_TTS_MODELS,
 ]
+_ELEVENLABS_MAJOR_VERSION_RE = re.compile(r"^eleven_v(\d+)")
+
+
+def elevenlabs_tts_transport(model: str) -> Literal["stream", "dialogue"]:
+    """Return 'dialogue' for Text-to-Dialogue models (v3+) or 'stream' for WebSocket TTS."""
+    base = normalize_model_name(model)
+    if base in _ELEVENLABS_DIALOGUE_TTS_MODELS_SET:
+        return "dialogue"
+    if base in _ELEVENLABS_STREAM_TTS_MODELS:
+        return "stream"
+    if match := _ELEVENLABS_MAJOR_VERSION_RE.match(base):
+        if int(match.group(1)) >= 3:
+            return "dialogue"
+    return "stream"
 
 
 @register_tts(provider=ELEVENLABS_PROVIDER)

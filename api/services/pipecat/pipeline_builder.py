@@ -290,6 +290,12 @@ def create_pipeline_task(
             f"out: {audio_config.transport_out_sample_rate}Hz"
         )
 
+    worker_kwargs = {}
+    if conversation_type != "text":
+        # Voice calls enforce their 15m/3m rules in CallMonitorProcessor; disable
+        # Pipecat's separate 300s watchdog so calls aren't cancelled ungracefully.
+        worker_kwargs["idle_timeout_secs"] = None
+
     task = DograhPipelineWorker(
         pipeline,
         name=name,
@@ -305,6 +311,7 @@ def create_pipeline_task(
         conversation_parent_context=conversation_parent_context,
         conversation_type=conversation_type,
         additional_span_attributes=additional_span_attributes,
+        **worker_kwargs,
     )
 
     from api.services.observability.pipeline_metrics import attach_pipeline_metrics

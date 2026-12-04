@@ -234,9 +234,9 @@ async def late_call(
     async def user_started(_aggregator, strategy):
         user_starts.append(strategy)
 
-    async def user_idle(attempt):
+    async def user_idle(attempt, *, after_greeting=False):
         idle_events.append(asyncio.get_running_loop().time())
-        await engine._on_user_idle(attempt)
+        await engine._on_user_idle(attempt, after_greeting=after_greeting)
 
     engine.call_monitor._on_user_idle = user_idle
 
@@ -885,7 +885,7 @@ async def test_idle_timeout_resumes_after_consuming_greeting_speech(
         )
         assert await c.engine.drain_call_pipeline()
         assert c.generation_messages[-1][-1]["content"].startswith(
-            "The user has been quiet."
+            "The user has not responded yet after the greeting."
         )
         c.engine.end_call_with_reason.assert_not_awaited()
 

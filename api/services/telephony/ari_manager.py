@@ -282,6 +282,11 @@ class ARIConnection:
                 await self._task
             except asyncio.CancelledError:
                 pass
+        if self._redis_client is not None:
+            try:
+                await self._redis_client.aclose()
+            finally:
+                self._redis_client = None
         logger.info(
             f"[ARI org={self.organization_id}] Stopped connection to "
             f"{redact_failure_message(self.ari_endpoint)}"

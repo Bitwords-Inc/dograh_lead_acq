@@ -585,7 +585,7 @@ class TestTransferDispositionRace:
                 resolve_config,
             ),
             patch(
-                "api.services.workflow.pipecat_engine_custom_tools.play_audio_loop",
+                "api.services.workflow.pipecat_engine_custom_tools.play_hold_audio_loop",
                 AsyncMock(),
             ),
         ):

@@ -1720,3 +1720,14 @@ class KnowledgeBaseChunkModel(Base):
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
     )
+
+
+# Lead Pipeline module: its tables are defined in api/db/lead_pipeline/models.py.
+# Imported here so Base.metadata (Alembic, create_all) and string
+# relationships always see them. Must stay at the end of this file.
+from api.db.lead_pipeline.models import (  # noqa: E402,F401
+    LeadBatchCampaignModel,
+    LeadBatchModel,
+    LeadPipelineItemModel,
+    LeadServiceModel,
+)

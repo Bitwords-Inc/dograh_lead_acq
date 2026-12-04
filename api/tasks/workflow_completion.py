@@ -7,6 +7,9 @@ from loguru import logger
 from pipecat.utils.run_context import set_current_org_id, set_current_run_id
 
 from api.db import db_client
+from api.services.lead_pipeline import (  # Lead Pipeline module
+    hooks as lead_pipeline_hooks,
+)
 from api.services.telephony.external_pbx_writeback import sync_external_pbx_call_record
 from api.services.workflow.final_extraction import run_final_extraction
 from api.services.workflow_run_billing import (
@@ -67,6 +70,14 @@ async def process_workflow_completion(_ctx, workflow_run_id: int):
             ("pbx", lambda: sync_external_pbx_call_record(workflow_run_id)),
         ]
     )
+    if getattr(run, "campaign_id", None):
+        # Lead Pipeline: record the call's result on the lead it belongs to.
+        operations.append(
+            (
+                "lead_pipeline",
+                lambda: lead_pipeline_hooks.on_workflow_run_completed(workflow_run_id),
+            )
+        )
     failed_steps = []
     for step, operation in operations:
         if step in steps:

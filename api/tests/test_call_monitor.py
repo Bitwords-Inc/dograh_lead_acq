@@ -148,12 +148,14 @@ class ResponseHarness:
             realtime_service_mode=False,
         )
         self.idle = asyncio.Event()
+        self.idle_calls: list[tuple[int, bool]] = []
         self.handle_idle = False
 
-        async def on_idle(attempt):
+        async def on_idle(attempt, *, after_greeting=False):
+            self.idle_calls.append((attempt, after_greeting))
             self.idle.set()
             if self.handle_idle:
-                await self.engine._on_user_idle(attempt)
+                await self.engine._on_user_idle(attempt, after_greeting=after_greeting)
             else:
                 # Observe idle expiry without requesting a reminder in tests
                 # concerned only with response completion.
@@ -298,12 +300,14 @@ async def test_successful_long_audio_renews_deadline_and_arms_normal_idle(respon
 
 
 async def test_failed_idle_reminder_also_has_a_deadline(response):
-    await response.request()
-    await asyncio.wait_for(response.output.writing.wait(), 1)
+    response.monitor.user_idle_timeout = 0.1
+    speech = await response.engine.queue_speech(audio=b"\x01\x00" * 1600, greeting=True)
+    assert await asyncio.wait_for(speech.wait(), 1)
     response.llm.mode = "error"
     response.handle_idle = True
     await response.assert_aborted()
-    assert response.monitor._retry_count == 1
+    assert response.monitor._greeting_nudge_sent is True
+    assert response.monitor._retry_count == 0
     # The transport broadcasts each speaking event upstream and downstream.
     assert response.output.events.count(BotStartedSpeakingFrame) == 2
 
@@ -733,17 +737,37 @@ async def test_pause_inside_response_never_prompts_the_user(response, recover):
 
 
 @pytest.mark.parametrize("response", [True, False], indirect=True)
-async def test_two_idle_windows_remind_then_disconnect(response):
+async def test_idle_window_plays_goodbye_then_disconnects(response):
     response.handle_idle = True
     await response.request()
     await asyncio.wait_for(asyncio.shield(response.task), 4)
-    assert response.monitor._retry_count == 2
+    assert response.monitor._retry_count == 1
+    assert response.idle_calls == [(1, False)]
     assert response.engine._gathered_context["call_status"] == (
         EndTaskReason.USER_IDLE_MAX_DURATION_EXCEEDED.value
     )
     assert any(
-        "ask if they're still there" in m.get("content", "")
+        "disconnecting the call now" in m.get("content", "")
         for m in response.context.messages
+    )
+
+
+@pytest.mark.parametrize("response", [True, False], indirect=True)
+async def test_greeting_nudge_then_idle_goodbye_disconnect(response):
+    response.monitor.user_idle_timeout = 0.15
+    response.handle_idle = True
+    speech = await response.engine.queue_speech(audio=b"\x01\x00" * 1600, greeting=True)
+    assert await asyncio.wait_for(speech.wait(), 1)
+    # 1st expiry is the post-greeting nudge (call stays open).
+    await asyncio.wait_for(response.idle.wait(), 1)
+    assert response.idle_calls == [(0, True)]
+    assert not response.engine.is_call_disposed()
+    # 2nd expiry is the normal idle timeout -> goodbye and disconnect.
+    await asyncio.wait_for(asyncio.shield(response.task), 4)
+    assert response.monitor._retry_count == 1
+    assert response.idle_calls == [(0, True), (1, False)]
+    assert response.engine._gathered_context["call_status"] == (
+        EndTaskReason.USER_IDLE_MAX_DURATION_EXCEEDED.value
     )
 
 
@@ -816,18 +840,20 @@ async def test_greeting_caps_idle_until_the_first_user_reply(response, greeting_
     await assert_idle_window(response, 10)
 
 
-async def test_silent_caller_keeps_short_idle_window_after_reminder(response):
+async def test_silent_caller_uses_normal_idle_window_after_greeting_nudge(response):
     response.monitor.user_idle_timeout = 10
     speech = await response.engine.queue_speech(audio=b"\x01\x00" * 1600, greeting=True)
     assert await asyncio.wait_for(speech.wait(), 1)
     await assert_idle_window(response, 3)
     await asyncio.wait_for(response.idle.wait(), 3.3)
-    assert response.monitor._retry_count == 1
+    assert response.monitor._greeting_nudge_sent is True
+    assert response.monitor._retry_count == 0
+    assert response.idle_calls == [(0, True)]
     response.idle.clear()
 
-    # The reminder does not count as the caller's first reply.
+    # After the post-greeting nudge, the normal idle timeout applies.
     await response.request()
-    await assert_idle_window(response, 3)
+    await assert_idle_window(response, 10)
 
 
 @pytest.mark.parametrize("response", [True, False], indirect=True)
@@ -1031,3 +1057,58 @@ async def test_skipped_speech_does_not_leave_a_response_watch(response):
     assert not response.monitor.pending_response
     await asyncio.wait_for(response.idle.wait(), 1)
     assert not response.engine.is_call_disposed()
+
+
+async def test_caller_speech_within_greeting_window_skips_nudge(response):
+    response.monitor.user_idle_timeout = 0.25
+    speech = await response.engine.queue_speech(audio=b"\x01\x00" * 1600, greeting=True)
+    assert await asyncio.wait_for(speech.wait(), 1)
+    await response.worker.queue_frame(UserStartedSpeakingFrame())
+    assert await response.worker.flush_pipeline(timeout=1)
+    await response.worker.queue_frame(UserStoppedSpeakingFrame())
+    await response.request()
+    await asyncio.wait_for(response.idle.wait(), 1)
+    assert response.monitor._greeting_nudge_sent is False
+    assert response.idle_calls == [(1, False)]
+
+
+async def test_caller_speech_restarts_idle_clock(response):
+    response.monitor.user_idle_timeout = 0.18
+    await response.request()
+    await asyncio.wait_for(response.output.stopped.wait(), 1)
+    await asyncio.sleep(0.1)
+    assert not response.idle.is_set()
+    # Caller speaks before 0.18s expires -> clock resets.
+    await response.worker.queue_frame(UserStartedSpeakingFrame())
+    assert await response.worker.flush_pipeline(timeout=1)
+    await response.worker.queue_frame(UserStoppedSpeakingFrame())
+    await response.request()
+    await asyncio.sleep(0.08)
+    assert not response.idle.is_set()
+    await asyncio.wait_for(response.idle.wait(), 1)
+
+
+async def test_call_ends_at_max_duration_even_with_continuous_speech(response):
+    response.monitor.max_call_duration_seconds = 0.05
+    await response.worker.queue_frame(UserStartedSpeakingFrame())
+    assert await response.worker.flush_pipeline(timeout=1)
+    await asyncio.sleep(0.08)
+    await response.worker.queue_frame(HeartbeatFrame(timestamp=0))
+    await asyncio.wait_for(asyncio.shield(response.task), 2)
+    assert (
+        response.engine._gathered_context["call_status"]
+        == EndTaskReason.CALL_DURATION_EXCEEDED.value
+    )
+
+
+def test_create_pipeline_task_disables_idle_watchdog_for_calls_only():
+    from api.services.pipecat.pipeline_builder import create_pipeline_task
+
+    voice_task = create_pipeline_task(Pipeline([]), workflow_run_id=101)
+    assert voice_task._idle_timeout_secs is None
+
+    text_task = create_pipeline_task(
+        Pipeline([]), workflow_run_id=102, conversation_type="text"
+    )
+    assert text_task._idle_timeout_secs is not None
+    assert text_task._idle_timeout_secs > 0

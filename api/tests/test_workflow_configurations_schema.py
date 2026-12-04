@@ -9,6 +9,7 @@ from api.constants import (
 from api.schemas.workflow_configurations import (
     DEFAULT_CALL_DISPOSITION_OPTIONS,
     DEFAULT_MAX_CALL_DURATION_SECONDS,
+    DEFAULT_MAX_USER_IDLE_TIMEOUT_SECONDS,
     DEFAULT_TURN_START_STRATEGY,
     MAX_CALL_DISPOSITION_CODE_LENGTH,
     MAX_CALL_DISPOSITION_DESCRIPTION_LENGTH,
@@ -24,7 +25,11 @@ from api.schemas.workflow_configurations import (
 
 def test_max_call_duration_default_within_bounds():
     config = WorkflowConfigurationDefaults()
-    assert config.max_call_duration == DEFAULT_MAX_CALL_DURATION_SECONDS
+    assert DEFAULT_MAX_CALL_DURATION_SECONDS == 900
+    assert MAX_CALL_DURATION_SECONDS == 900
+    assert DEFAULT_MAX_USER_IDLE_TIMEOUT_SECONDS == 180.0
+    assert config.max_call_duration == 900
+    assert config.max_user_idle_timeout == 180.0
 
 
 def test_max_call_duration_accepts_cap():
@@ -32,9 +37,13 @@ def test_max_call_duration_accepts_cap():
     assert config.max_call_duration == MAX_CALL_DURATION_SECONDS
 
 
-def test_max_call_duration_rejects_over_cap():
-    with pytest.raises(ValidationError):
-        WorkflowConfigurationDefaults(max_call_duration=MAX_CALL_DURATION_SECONDS + 1)
+def test_max_call_duration_clamps_over_cap():
+    config = WorkflowConfigurationDefaults(max_call_duration=1200)
+    assert config.max_call_duration == MAX_CALL_DURATION_SECONDS
+    over = WorkflowConfigurationDefaults(
+        max_call_duration=MAX_CALL_DURATION_SECONDS + 1
+    )
+    assert over.max_call_duration == MAX_CALL_DURATION_SECONDS
 
 
 def test_max_call_duration_rejects_non_positive():

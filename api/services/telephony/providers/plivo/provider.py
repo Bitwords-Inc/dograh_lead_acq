@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from urllib.parse import parse_qs, quote, urlparse, urlunparse
 
 import aiohttp
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from loguru import logger
 
 from api.db import db_client
@@ -553,7 +553,7 @@ class PlivoProvider(TelephonyProvider):
         return Response(content=plivo_xml, media_type="application/xml")
 
     @staticmethod
-    def generate_error_response(error_type: str, message: str) -> tuple:
+    def generate_error_response(error_type: str, message: str) -> Response:
         from fastapi import Response
 
         plivo_xml = f"""<?xml version="1.0" encoding="UTF-8"?>

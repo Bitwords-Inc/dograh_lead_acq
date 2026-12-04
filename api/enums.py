@@ -181,6 +181,10 @@ class OrganizationConfigurationKey(Enum):
         "ORGANIZATION_BOOTSTRAP"  # Single-winner lease for post-signup provisioning
     )
     MPS_SIGNUP_GRANT = "MPS_SIGNUP_GRANT"  # Team grant / per-actor claim results
+    LEAD_PIPELINE_RUNNER = "LEAD_PIPELINE_RUNNER"  # Lead Pipeline: last streamer run (dashboard runner status)
+    LEAD_PIPELINE_CONFIG = (
+        "LEAD_PIPELINE_CONFIG"  # Lead Pipeline settings (streamer, Gemini, thresholds)
+    )
 
 
 class UserConfigurationKey(Enum):

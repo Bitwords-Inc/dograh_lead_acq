@@ -25,14 +25,20 @@ from api.services.configuration.options import (
 )
 from api.services.configuration.registry import (
     ATLASCLOUD_API_BASE_URL,
-    ELEVENLABS_DIALOGUE_TTS_MODEL_PATTERN,
     HOPPER_API_BASE_URL,
     REGISTRY,
     BaseSTTConfiguration,
     ServiceProviders,
     ServiceType,
+    elevenlabs_tts_transport,
 )
-from api.services.configuration.temperature import resolve_temperature
+from api.services.configuration.temperature import (
+    is_azure_openrouter_reasoning_model,
+    is_openai_live_model,
+    is_openai_reasoning_model,
+    normalize_model_name,
+    resolve_temperature,
+)
 from api.services.pipecat.fallback_llm import FallbackLLMProcessor, FallbackRoute
 from api.services.pipecat.gemini_json_schema_adapter import (
     DograhGeminiJSONSchemaAdapter,
@@ -116,6 +122,11 @@ from pipecat.services.minimax.tts import MiniMaxTTSService, MiniMaxTTSSettings
 from pipecat.services.openai._constants import OPENAI_SAMPLE_RATE
 from pipecat.services.openai.base_llm import OpenAILLMSettings
 from pipecat.services.openai.llm import OpenAILLMService as BaseOpenAILLMService
+from pipecat.services.openai.responses.llm import (
+    _THINKING_DEFAULTS,
+    OpenAIResponsesHttpLLMService,
+    OpenAIResponsesReasoningConfig,
+)
 from pipecat.services.openai.stt import (
     OpenAISTTService,
     OpenAISTTSettings,
@@ -356,12 +367,52 @@ class HuggingFaceLLMService(OpenAISpokenToolCallMixin, BaseHuggingFaceLLMService
     """HuggingFace streaming service with spoken-tool recovery."""
 
 
+_LEADING_THINK_BLOCK_RE = re.compile(r"^\s*<think>.*?</think>\s*", re.DOTALL)
+
+
 class MiniMaxLLMService(OpenAISpokenToolCallMixin, BaseMiniMaxLLMService):
     """MiniMax streaming service with spoken-tool recovery."""
+
+    async def run_inference(
+        self,
+        context: LLMContext,
+        max_tokens: int | None = None,
+        system_instruction: str | None = None,
+        response_schema: dict[str, Any] | None = None,
+        **kwargs,
+    ) -> str | None:
+        result = await super().run_inference(
+            context,
+            max_tokens=max_tokens,
+            system_instruction=system_instruction,
+            response_schema=response_schema,
+            **kwargs,
+        )
+        if result is None:
+            return None
+        return _LEADING_THINK_BLOCK_RE.sub("", result).strip()
 
 
 class OpenAILLMService(OpenAISpokenToolCallMixin, BaseOpenAILLMService):
     """OpenAI streaming service with spoken-tool recovery."""
+
+    def build_chat_completion_params(self, params_from_context):
+        params = super().build_chat_completion_params(params_from_context)
+        model = getattr(self._settings, "model", None) or ""
+        if is_openai_reasoning_model(model) and "max_tokens" in params:
+            max_tokens = params.pop("max_tokens")
+            if isinstance(max_tokens, int):
+                existing = params.get("max_completion_tokens")
+                if not isinstance(existing, int):
+                    params["max_completion_tokens"] = max_tokens
+        return params
+
+
+class OpenAIResponsesLLMService(OpenAIResponsesHttpLLMService):
+    """OpenAI Responses API service for models that need it for function tools.
+
+    The HTTP transport is used so nothing is stored at OpenAI (``store=False``).
+    """
 
 
 class OpenRouterLLMService(OpenAISpokenToolCallMixin, BaseOpenRouterLLMService):
@@ -1024,7 +1075,7 @@ def create_tts_service(
         # scheme-less base_url contract.
         _validate_runtime_service_url(user_config.tts.base_url, "base_url")
         elevenlabs_url = _elevenlabs_websocket_url(user_config.tts.base_url)
-        if re.match(ELEVENLABS_DIALOGUE_TTS_MODEL_PATTERN, user_config.tts.model):
+        if elevenlabs_tts_transport(user_config.tts.model) == "dialogue":
             tts_service_cls = ElevenLabsDialogueTTSService
             tts_settings = ElevenLabsDialogueTTSSettings(
                 voice=voice_id,
@@ -1403,18 +1454,72 @@ def _migrate_deprecated_google_model(model: str) -> str:
     return model
 
 
-# The first GPT-5 releases accept "minimal" but reject "none". Later releases
-# reverse that, and on Chat Completions they accept function tools only with
-# "none". Omitting the field does not help, because some releases default to
-# an effort that rejects tools. Workflow transitions are sent as tools, so
-# every newer release has to send "none".
-_GPT5_MINIMAL_EFFORT_MODEL = re.compile(r"gpt-5(?:-mini|-nano)?(?:-\d{4}-\d{2}-\d{2})?")
+# Minimum efforts OpenAI documents for models Pipecat's table doesn't list yet.
+# gpt-6.2-sol rejects "none" (developers.openai.com/api/docs/models/gpt-6.2-sol).
+_DOGRAH_REASONING_EFFORT_OVERRIDES: dict[str, str] = {
+    "gpt-6.2-astra": "low",
+    "gpt-6.2-sol": "low",
+}
+_SNAPSHOT_SUFFIX_RE = re.compile(r"-\d{4}-\d{2}-\d{2}$")
+_O_SERIES_RE = re.compile(r"o\d+(?:-|$)")
+# Efforts at which Chat Completions still accepts function tools.
+_CHAT_COMPLETIONS_TOOL_EFFORTS = frozenset({"none", "minimal"})
+
+
+def _normalized_reasoning_base(model: str) -> str:
+    return _SNAPSHOT_SUFFIX_RE.sub("", normalize_model_name(model))
 
 
 def _gpt5_reasoning_effort(model: str) -> str:
-    """Lowest reasoning effort the model accepts alongside function tools."""
-    base = model.rsplit("/", 1)[-1]
-    return "minimal" if _GPT5_MINIMAL_EFFORT_MODEL.fullmatch(base) else "none"
+    """Lowest reasoning effort the model accepts alongside function tools.
+
+    The first GPT-5 releases accept "minimal" but reject "none". Later releases
+    reverse that, and on Chat Completions they accept function tools only with
+    "none". Omitting the field does not help, because some releases default to
+    an effort that rejects tools. Workflow transitions are sent as tools, so a
+    model with no documented minimum gets "none". Models whose documented
+    minimum is higher (pro, astra, gpt-6.1-sol, gpt-6.2-*) are served through
+    the Responses API instead; see ``_needs_responses_api``.
+    """
+    base = _normalized_reasoning_base(model)
+    if base in _THINKING_DEFAULTS:
+        return _THINKING_DEFAULTS[base]
+    if base in _DOGRAH_REASONING_EFFORT_OVERRIDES:
+        return _DOGRAH_REASONING_EFFORT_OVERRIDES[base]
+    if re.match(r"gpt-5-pro(?:-|$)", base):
+        return "high"
+    if _O_SERIES_RE.match(base):
+        return "low"
+    if base.endswith("-pro"):
+        return "medium"
+    if base.endswith("-astra"):
+        return "low"
+    if re.fullmatch(r"gpt-5(?:-mini|-nano)?", base):
+        return "minimal"
+    return "none"
+
+
+def _openai_reasoning_extra(model: str) -> dict:
+    """Chat Completions fields for an OpenAI reasoning model (GPT-5+, o-series)."""
+    base = _normalized_reasoning_base(model)
+    extra = {"reasoning_effort": _gpt5_reasoning_effort(model)}
+    if not _O_SERIES_RE.match(base):
+        extra["verbosity"] = "low"  # a GPT-5+ parameter; o-series rejects it
+    return extra
+
+
+def _needs_responses_api(model: str) -> bool:
+    """True for OpenAI reasoning models that can't call tools on Chat Completions.
+
+    Their lowest accepted effort is above "none"/"minimal", and OpenAI serves
+    function calling for them through the Responses API. o-series models keep
+    working on Chat Completions and stay there.
+    """
+    if not is_openai_reasoning_model(model):
+        return False
+    if _O_SERIES_RE.match(_normalized_reasoning_base(model)):
+        return False
+    return _gpt5_reasoning_effort(model) not in _CHAT_COMPLETIONS_TOOL_EFFORTS
 
 
 @_report_service_factory_failures(ErrorSource.LLM, provider_argument=0)
@@ -1487,16 +1592,25 @@ def create_llm_service_from_provider(
         if base_url:
             _validate_runtime_service_url(base_url, "base_url")
             kwargs["base_url"] = base_url
-        if "gpt-5" in model:
+        if provider == ServiceProviders.OPENAI.value and _needs_responses_api(model):
+            return OpenAIResponsesLLMService(
+                enable_direct_mode=enable_direct_mode,
+                api_key=api_key,
+                settings=OpenAIResponsesLLMService.Settings(
+                    model=model,
+                    reasoning=OpenAIResponsesReasoningConfig(
+                        effort=_gpt5_reasoning_effort(model)
+                    ),
+                ),
+                **kwargs,
+            )
+        if is_openai_reasoning_model(model):
             return OpenAILLMService(
                 enable_direct_mode=enable_direct_mode,
                 api_key=api_key,
                 settings=OpenAILLMSettings(
                     model=model,
-                    extra={
-                        "reasoning_effort": _gpt5_reasoning_effort(model),
-                        "verbosity": "low",
-                    },
+                    extra=_openai_reasoning_extra(model),
                 ),
                 **kwargs,
             )
@@ -1513,11 +1627,15 @@ def create_llm_service_from_provider(
             settings=GroqLLMSettings(model=model, **sampling_settings),
         )
     elif provider == ServiceProviders.HOPPER.value:
+        hopper_settings_kwargs = {"model": model, **sampling_settings}
+        if is_openai_reasoning_model(model):
+            if reasoning_extra := _openai_reasoning_extra(model):
+                hopper_settings_kwargs["extra"] = reasoning_extra
         return OpenAILLMService(
             enable_direct_mode=enable_direct_mode,
             api_key=api_key,
             base_url=HOPPER_API_BASE_URL,
-            settings=OpenAILLMSettings(model=model, **sampling_settings),
+            settings=OpenAILLMSettings(**hopper_settings_kwargs),
         )
     elif provider == ServiceProviders.OPENROUTER.value:
         kwargs = {}
@@ -1525,6 +1643,8 @@ def create_llm_service_from_provider(
             _validate_runtime_service_url(base_url, "base_url")
             kwargs["base_url"] = base_url
         extra = {}
+        if is_azure_openrouter_reasoning_model(model):
+            extra.update(_openai_reasoning_extra(model))
         if provider_order:
             # OpenRouter's provider preferences are a request-body field the
             # OpenAI client does not know, so they travel in extra_body.
@@ -1583,20 +1703,28 @@ def create_llm_service_from_provider(
     elif provider == ServiceProviders.AZURE.value:
         if endpoint:
             _validate_runtime_service_url(endpoint, "endpoint")
+        azure_settings_kwargs = {"model": model, **sampling_settings}
+        if is_azure_openrouter_reasoning_model(model):
+            if reasoning_extra := _openai_reasoning_extra(model):
+                azure_settings_kwargs["extra"] = reasoning_extra
         return AzureLLMService(
             enable_direct_mode=enable_direct_mode,
             api_key=api_key,
             endpoint=endpoint,
-            settings=AzureLLMSettings(model=model, **sampling_settings),
+            settings=AzureLLMSettings(**azure_settings_kwargs),
         )
     elif provider == ServiceProviders.DOGRAH.value:
+        dograh_settings_kwargs = {"model": model, **sampling_settings}
+        if is_openai_reasoning_model(model):
+            if reasoning_extra := _openai_reasoning_extra(model):
+                dograh_settings_kwargs["extra"] = reasoning_extra
         return DograhLLMService(
             base_url=f"{MPS_API_URL}/api/v1/llm",
             enable_direct_mode=enable_direct_mode,
             api_key=api_key,
             correlation_id=correlation_id,
             usage_context=usage_context,
-            settings=OpenAILLMSettings(model=model, **sampling_settings),
+            settings=OpenAILLMSettings(**dograh_settings_kwargs),
         )
     elif provider == ServiceProviders.AWS_BEDROCK.value:
         return AWSBedrockLLMService(
@@ -1683,12 +1811,15 @@ def create_realtime_llm_service(user_config, audio_config: "AudioConfig"):
         + (f", location={vertex_location}" if vertex_location else "")
     )
 
-    if provider == ServiceProviders.OPENAI_REALTIME.value and model == "gpt-live-1":
+    if provider == ServiceProviders.OPENAI_REALTIME.value and is_openai_live_model(
+        model
+    ):
         from api.services.pipecat.realtime.openai_live import DograhOpenAILiveLLMService
 
         return DograhOpenAILiveLLMService(
             api_key=api_key,
-            backend_model=realtime_config.backend_model,
+            backend_model=getattr(realtime_config, "backend_model", None)
+            or "gpt-5.4-mini",
             settings=DograhOpenAILiveLLMService.Settings(
                 model=model,
                 voice=voice or "marin",
