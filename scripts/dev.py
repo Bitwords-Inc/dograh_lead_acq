@@ -1462,8 +1462,9 @@ def build_procs(ident: dict, env: dict, ui_env_over: dict) -> list[Proc]:
     py = str(VENV_PY)
     watch = [py, "-m", "watchfiles", "--filter", "python"]
     # watchfiles splits its command string without quoting on Windows, so a
-    # path with spaces would break there; the venv is first on PATH anyway.
-    wpy = "python" if IS_WIN else py
+    # path with spaces would break there; otherwise use py explicitly because
+    # CreateProcess searches the uv trampoline's base python dir before PATH.
+    wpy = py if (not IS_WIN or " " not in py) else "python"
     roots = ["api", "pipecat/src"]
     ui_env = os.environ.copy()
     ui_env.update({"UI_PORT": str(ident["ui_port"]), "PORT": str(ident["ui_port"])})
