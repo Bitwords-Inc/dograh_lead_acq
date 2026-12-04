@@ -241,6 +241,7 @@ export const DEFAULT_TRANSFER_CALL_CONFIG: TransferCallConfig = {
     timeout: 30,
     introduction_enabled: false,
     introduction_prompt: DEFAULT_TRANSFER_INTRODUCTION_PROMPT,
+    whisper_enabled: true,
 };
 
 export type ToolDefinition =

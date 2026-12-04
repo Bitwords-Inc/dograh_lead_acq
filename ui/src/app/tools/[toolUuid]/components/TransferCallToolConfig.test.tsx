@@ -14,6 +14,7 @@ function inputValue(label: string): string {
 function ContextMappingHarness({ rules: initialRules }: { rules?: ContextDestinationRuleRow[] }) {
     const [introductionEnabled, setIntroductionEnabled] = useState(false);
     const [introductionPrompt, setIntroductionPrompt] = useState(DEFAULT_TRANSFER_INTRODUCTION_PROMPT);
+    const [whisperEnabled, setWhisperEnabled] = useState(true);
     const [rules, setRules] = useState<ContextDestinationRuleRow[]>(
         initialRules ?? [
             {
@@ -54,6 +55,8 @@ function ContextMappingHarness({ rules: initialRules }: { rules?: ContextDestina
             onIntroductionEnabledChange={setIntroductionEnabled}
             introductionPrompt={introductionPrompt}
             onIntroductionPromptChange={setIntroductionPrompt}
+            whisperEnabled={whisperEnabled}
+            onWhisperEnabledChange={setWhisperEnabled}
             resolverUrl=""
             onResolverUrlChange={noop}
             resolverCredentialUuid=""

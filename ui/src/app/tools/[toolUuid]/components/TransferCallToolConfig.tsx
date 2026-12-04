@@ -56,6 +56,8 @@ export interface TransferCallToolConfigProps {
     onIntroductionEnabledChange: (enabled: boolean) => void;
     introductionPrompt: string;
     onIntroductionPromptChange: (prompt: string) => void;
+    whisperEnabled: boolean;
+    onWhisperEnabledChange: (enabled: boolean) => void;
     resolverUrl: string;
     onResolverUrlChange: (url: string) => void;
     resolverCredentialUuid: string;
@@ -100,6 +102,8 @@ export function TransferCallToolConfig({
     onIntroductionEnabledChange,
     introductionPrompt,
     onIntroductionPromptChange,
+    whisperEnabled,
+    onWhisperEnabledChange,
     resolverUrl,
     onResolverUrlChange,
     resolverCredentialUuid,
@@ -231,6 +235,23 @@ export function TransferCallToolConfig({
                             </div>
                         )}
                     </RadioGroup>
+                </div>
+
+                <div className="grid gap-3 pt-4 border-t">
+                    <div className="flex items-center justify-between gap-4">
+                        <Label htmlFor="transfer-whisper-enabled">
+                            Play a transfer whisper to the recipient
+                        </Label>
+                        <Switch
+                            id="transfer-whisper-enabled"
+                            checked={whisperEnabled}
+                            onCheckedChange={onWhisperEnabledChange}
+                        />
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                        Speak a brief caller summary (or default prompt) to the transfer recipient
+                        via Twilio before bridging them into the call.
+                    </p>
                 </div>
 
                 <div className="grid gap-3 pt-4 border-t">

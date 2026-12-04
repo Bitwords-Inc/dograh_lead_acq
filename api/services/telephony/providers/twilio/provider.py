@@ -694,18 +694,21 @@ class TwilioProvider(TelephonyProvider):
         )
 
         # Inline TwiML: when the destination answers, put them into the conference
-        whisper_text = kwargs.get("whisper_text")
-        if isinstance(whisper_text, str) and whisper_text.strip():
-            from xml.sax.saxutils import escape
+        whisper_enabled = kwargs.get("whisper_enabled", True)
+        say_block = ""
+        if whisper_enabled:
+            whisper_text = kwargs.get("whisper_text")
+            if isinstance(whisper_text, str) and whisper_text.strip():
+                from xml.sax.saxutils import escape
 
-            say_text = escape(whisper_text.strip())
-        else:
-            say_text = "You have answered a transfer call. Connecting you now."
+                say_text = escape(whisper_text.strip())
+            else:
+                say_text = "You have answered a transfer call. Connecting you now."
+            say_block = f"    <Say>{say_text}</Say>\n"
 
         twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-    <Say>{say_text}</Say>
-    <Dial>
+{say_block}    <Dial>
         <Conference endConferenceOnExit="true">{conference_name}</Conference>
     </Dial>
 </Response>"""

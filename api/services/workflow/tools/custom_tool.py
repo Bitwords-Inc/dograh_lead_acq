@@ -92,18 +92,21 @@ def tool_to_function_schema(tool: Any) -> dict[str, Any]:
         definition.get("type") == "transfer_call"
         and config.get("destination_source", "static") != "dynamic"
     ):
-        parameters = [
-            {
-                "name": "summary",
-                "type": "string",
-                "description": (
-                    "Optional brief 1-2 sentence summary of the caller's name, "
-                    "company, and what they are interested in, spoken to the "
-                    "recipient before connecting the call."
-                ),
-                "required": False,
-            }
-        ]
+        if config.get("whisper_enabled", True):
+            parameters = [
+                {
+                    "name": "summary",
+                    "type": "string",
+                    "description": (
+                        "Optional brief 1-2 sentence summary of the caller's name, "
+                        "company, and what they are interested in, spoken to the "
+                        "recipient before connecting the call."
+                    ),
+                    "required": False,
+                }
+            ]
+        else:
+            parameters = []
     elif (
         definition.get("type") == "transfer_call"
         and config.get("destination_source", "static") == "dynamic"

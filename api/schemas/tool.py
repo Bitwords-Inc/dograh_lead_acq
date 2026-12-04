@@ -386,6 +386,13 @@ class TransferCallConfig(BaseModel):
         max_length=2000,
         description="Instructions for the transfer introduction, including language.",
     )
+    whisper_enabled: bool = Field(
+        default=True,
+        description=(
+            "Speak a brief whisper to the transfer recipient via Twilio <Say> "
+            "before bridging them into the conference."
+        ),
+    )
     destination_source: Literal["static", "dynamic", "context_mapping"] = Field(
         default="static",
         description=(

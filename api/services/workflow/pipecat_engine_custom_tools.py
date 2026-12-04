@@ -857,16 +857,17 @@ class CustomToolManager:
                         f"resolution_id={resolved_transfer.resolution_id or ''} "
                         f"destination={masked_destination} timeout={timeout_seconds}"
                     )
-                    raw_args = function_call_params.arguments or {}
-                    whisper_text = (
-                        raw_args.get("summary")
-                        or raw_args.get("context")
-                        or raw_args.get("whisper_text")
-                    )
-                    if isinstance(whisper_text, str):
-                        whisper_text = whisper_text.strip() or None
-                    else:
-                        whisper_text = None
+                    whisper_enabled = config.get("whisper_enabled", True)
+                    whisper_text = None
+                    if whisper_enabled:
+                        raw_args = function_call_params.arguments or {}
+                        raw_whisper = (
+                            raw_args.get("summary")
+                            or raw_args.get("context")
+                            or raw_args.get("whisper_text")
+                        )
+                        if isinstance(raw_whisper, str):
+                            whisper_text = raw_whisper.strip() or None
 
                     transfer_result = await provider.transfer_call(
                         destination=destination,
@@ -878,6 +879,7 @@ class CustomToolManager:
                             if introduction_audio_url
                             else {}
                         ),
+                        whisper_enabled=whisper_enabled,
                         **({"whisper_text": whisper_text} if whisper_text else {}),
                     )
                 except Exception as e:

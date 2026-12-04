@@ -167,6 +167,7 @@ export default function ToolDetailPage() {
     const [transferIntroductionPrompt, setTransferIntroductionPrompt] = useState(
         DEFAULT_TRANSFER_INTRODUCTION_PROMPT,
     );
+    const [transferWhisperEnabled, setTransferWhisperEnabled] = useState(true);
     const [transferAudioRecordingId, setTransferAudioRecordingId] = useState("");
     const [transferResolverUrl, setTransferResolverUrl] = useState("");
     const [transferResolverCredentialUuid, setTransferResolverCredentialUuid] = useState("");
@@ -269,6 +270,7 @@ export default function ToolDetailPage() {
                 setTransferCallDisposition(config.call_disposition || "");
                 setTransferIntroductionEnabled(config.introduction_enabled ?? false);
                 setTransferIntroductionPrompt(config.introduction_prompt || DEFAULT_TRANSFER_INTRODUCTION_PROMPT);
+                setTransferWhisperEnabled(config.whisper_enabled ?? true);
                 setTransferResolverUrl(resolver?.url || "");
                 setTransferResolverCredentialUuid(resolver?.credential_uuid || "");
                 setTransferResolverHeaders(headersToRows(resolver?.headers));
@@ -665,6 +667,7 @@ export default function ToolDetailPage() {
                     call_disposition: transferCallDisposition.trim() || undefined,
                     introduction_enabled: transferIntroductionEnabled,
                     introduction_prompt: transferIntroductionPrompt.trim() || DEFAULT_TRANSFER_INTRODUCTION_PROMPT,
+                    whisper_enabled: transferWhisperEnabled,
                     resolver: transferDestinationSource === "dynamic"
                         ? {
                             type: "http",
@@ -1044,6 +1047,8 @@ const data = await response.json();`;
                         onIntroductionEnabledChange={setTransferIntroductionEnabled}
                         introductionPrompt={transferIntroductionPrompt}
                         onIntroductionPromptChange={setTransferIntroductionPrompt}
+                        whisperEnabled={transferWhisperEnabled}
+                        onWhisperEnabledChange={setTransferWhisperEnabled}
                         resolverUrl={transferResolverUrl}
                         onResolverUrlChange={setTransferResolverUrl}
                         resolverCredentialUuid={transferResolverCredentialUuid}

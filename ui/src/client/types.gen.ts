@@ -6418,6 +6418,12 @@ export type TransferCallConfig = {
      */
     introduction_prompt?: string;
     /**
+     * Whisper Enabled
+     *
+     * Speak a brief whisper to the transfer recipient via Twilio <Say> before bridging them into the conference.
+     */
+    whisper_enabled?: boolean;
+    /**
      * Destination Source
      *
      * Whether the destination is static/template, resolved by HTTP, or selected by ordered gathered/initial-context mapping rules.
